@@ -25,15 +25,15 @@
 <table align="center">
   <tr>
     <td align="center" width="25%"><b>SSH · SFTP · RDP</b><br><sub>Terminals, dual-pane files, remote desktop &amp; jump hosts</sub></td>
-    <td align="center" width="25%"><b>Docker · WSL · K8s</b><br><sub>Containers, distros &amp; pods in the same host tree</sub></td>
+    <td align="center" width="25%"><b>Docker · WSL · K8s</b><br><sub>Containers, distros &amp; pods in one host tree</sub></td>
     <td align="center" width="25%"><b>Encrypted Vault</b><br><sub>Argon2id + XChaCha20-Poly1305, multi-vault &amp; Git sync</sub></td>
-    <td align="center" width="25%"><b>Native &amp; Fast</b><br><sub>6 themes, pane splits, snippets &amp; port forwards</sub></td>
+    <td align="center" width="25%"><b>Built for daily use</b><br><sub>6 themes, pane splits, snippets &amp; port forwards</sub></td>
   </tr>
 </table>
 
 > [!NOTE]
-> **Installers & Windows SmartScreen:** Download the `.msi` (Windows) or `.deb` / `.AppImage` (Linux) along with `SHA256SUMS.txt` from the [Releases](https://github.com/ni3kn/helix-connect/releases) page.
-> The v1 installers are not code-signed, so Windows SmartScreen may warn when you run the MSI — choose **More info** → **Run anyway**.
+> **Windows SmartScreen:** Download the `.msi` (Windows) or `.deb` / `.AppImage` (Linux) and `SHA256SUMS.txt` from [Releases](https://github.com/ni3kn/helix-connect/releases).
+> The v1 installers are not code-signed yet, so Windows SmartScreen will warn on the MSI. Click **More info** and then **Run anyway**.
 
 ---
 
@@ -47,43 +47,43 @@
 
 ## Features
 
-### Connections & Nested Environments
-- **SSH & Jump Hosts** — pooled SSH connections, password and key authentication, encrypted `known_hosts` inside the vault, and chained jump hosts.
-- **Docker** — browse containers on **This computer** or under any SSH host (with optional passwordless `sudo -n docker`). Open a shell or browse container files over `docker exec`.
-- **WSL (Windows)** — list distributions with their state, launch terminals (starting stopped distros automatically), browse files via `wsl.exe --exec`, or save a distro as a host with custom user and start folder.
-- **Kubernetes** — browse kubeconfig contexts, namespaces, and pods (locally or on an SSH host, including `sudo -n kubectl` for k3s). Open shells in running containers or browse files over `kubectl exec`.
-- **Remote Desktop (RDP)** — connect to Windows or `xrdp` directly or through an SSH tunnel. Supports TLS and NLA (NTLM), dynamic tab resizing or fixed resolution, bidirectional text clipboard, server certificate trust in the vault, and a toolbar for `Ctrl+Alt+Del` / `Win` (`Ctrl+Alt+Home` returns keyboard focus to Helix). Kerberos-only servers, smartcards, and RD Gateway are not supported.
+### Connections
+- **SSH and jump hosts:** pooled connections, password and key auth, encrypted `known_hosts` inside the vault, and chained jump hosts.
+- **Docker:** list containers on **This computer** or under any SSH host (with optional passwordless `sudo -n docker`). Open a shell or browse container files over `docker exec`.
+- **WSL (Windows):** list distros with their state, open shells (stopped distros start automatically), browse files via `wsl.exe --exec`, or save a distro as a host with a custom user and start folder.
+- **Kubernetes:** browse kubeconfig contexts, namespaces, and pods locally or over SSH (including `sudo -n kubectl` for k3s). Open shells in running containers or browse files over `kubectl exec`.
+- **RDP:** connect to Windows or `xrdp` directly or through an SSH tunnel. Supports TLS and NLA (NTLM), dynamic tab resize or fixed resolution, text clipboard in both directions, server cert trust in the vault, and a toolbar for `Ctrl+Alt+Del` / `Win` (`Ctrl+Alt+Home` hands keyboard focus back to Helix). Kerberos-only servers, smartcards, and RD Gateway are not supported.
 
-### Dual-Pane File Browser & Remote Editing
-- **Side-by-side local & remote browsing** — open a file tab next to your terminals for SFTP, Docker containers, WSL, or Kubernetes pods. Copy/move with drag-and-drop, conflict prompts, and cancellable transfers.
-- **Edit remote files in local apps** — double-click a remote file to open it locally; saving uploads it back automatically, prompting first if the server copy changed meanwhile. Permissions and symlinks (editing the target) are preserved.
-- **Safety defaults** — executables and script-host files never auto-run (they open "Open with"). Drag remote files (up to 50 MB) straight out to Windows Explorer. Note: downloaded files carry no Mark-of-the-Web, so only open documents you trust.
+### Dual-pane file browser
+- Open a local + remote file tab next to your terminals for SFTP, Docker, WSL, or Kubernetes pods, with drag-and-drop copy/move, conflict prompts, and cancelable transfers.
+- Double-click a remote file to edit it in your local editor. Saving uploads it back, or asks first if the server copy changed in the meantime. Permissions and symlinks (editing the target) are kept intact.
+- Executables and script files never auto-run; they open the OS "Open with" dialog instead. You can also drag remote files (up to 50 MB) straight out to Windows Explorer. Note that downloaded files carry no Mark-of-the-Web, so only open files you trust.
 
-### Port Forwards
-- **Local (`-L`), Remote (`-R`), and Dynamic (`-D` SOCKS5)** forwards attached to SSH hosts, sharing the host's SSH connection without opening a tab.
-- **Resilient** — automatic reconnect with backoff (1 s to 30 s) while keeping the listener open; forwards keep running when the vault locks and clean up on quit.
-- **Dedicated Port Forwards view** — start, stop, cancel, retry, or dismiss forwards per host (including orphaned forwards removed by sync), with status bar indicator and lock-screen overview.
+### Port forwards
+- Attach Local (`-L`), Remote (`-R`), and Dynamic (`-D` SOCKS5) forwards to SSH hosts. They share the host's SSH connection without needing an open terminal tab.
+- Forwards reconnect automatically with backoff (1 s to 30 s) while keeping the local listener up, stay alive when the vault locks, and clean up on quit.
+- Manage them from the **Port Forwards** view (start, stop, cancel, retry, or clear orphaned forwards removed by sync), with a status bar counter and lock-screen overview.
 
-### Snippets & Parallel Script Runner
-- **Reusable templates** — store `sh`, PowerShell (`pwsh` / Windows PowerShell), and `cmd` snippets in the vault with `{{var}}` and `{{var:default}}` placeholders (literal substitution, so Go templates like `{{.Names}}` keep working).
-- **Terminal picker (`Ctrl+Shift+S`)** — paste into the active terminal (`Enter`) or paste and run (`Ctrl+Enter`).
-- **Parallel runner** — run a snippet across up to 8 targets at once (local shells, SSH hosts, groups, WSL, Docker containers, Kubernetes pods) with per-target status, live combined output (up to 1 MB/target), individual or global cancel, host-key trust prompts, and one-click retry of failed targets.
+### Snippets & script runner
+- Save `sh`, PowerShell (`pwsh` / Windows PowerShell), and `cmd` snippets in the vault with `{{var}}` and `{{var:default}}` placeholders. Substitution is literal, so Go templates like `{{.Names}}` still work.
+- Hit `Ctrl+Shift+S` in a terminal to paste (`Enter`) or paste and run (`Ctrl+Enter`).
+- Run a snippet across up to 8 targets in parallel (local shells, SSH hosts, groups, WSL, Docker containers, Kubernetes pods) with per-target status, live output (up to 1 MB per target), cancel per target or all at once, host-key prompts, and retry for failed targets.
 
-### Encrypted Vault, Multi-Vault & Git Sync
-- **Strong encryption** — hosts, passwords, SSH keys, snippets, and trusted host/RDP certificates are encrypted with **Argon2id + XChaCha20-Poly1305** and protected by auto-lock.
-- **Multiple vaults** — each vault has its own master password and sync repository. Switch vaults from the status bar, command palette, or lock screen (automatically closing active sessions and forwards).
-- **Optional Git sync** — sync encrypted vault files over HTTPS using any private Git repo (Git 2.30+ on `PATH`). Tokens stay encrypted locally and never enter `.git/config`. Syncs on unlock, 10 s after edits, every 5 min, and on demand, with three-way merge and a **Conflicts** resolver in the Sync dialog.
+### Vault & Git sync
+- Hosts, passwords, SSH keys, snippets, and trusted host/RDP certs are encrypted with **Argon2id + XChaCha20-Poly1305** and locked on idle.
+- Keep multiple vaults with separate master passwords and sync repos. Switch from the status bar, command palette, or lock screen (active sessions and forwards close automatically).
+- Optional HTTPS Git sync using any private repo (needs Git 2.30+ on `PATH`). Sync tokens stay encrypted locally and never end up in `.git/config`. Syncs on unlock, 10 s after edits, every 5 min, and manually, with three-way merge and a **Conflicts** resolver in the Sync dialog.
 
-### Workspace & Appearance
-- **Activity bar & Home** — switch between **Connections**, **Port Forwards**, **Snippets**, and **Sync**; open **Home** over running tabs for **Quick Connect**, **Pinned** hosts (synced via tags), and per-vault **Recent** hosts.
-- **Command palette (`Ctrl+K`)** — fuzzy-search hosts and actions (`>` for actions only; Quick Connect for hosts only).
-- **Pane splits** — split terminal tabs side-by-side (`Alt+Shift+=`) or stacked (`Alt+Shift+-`), split with another host, resize with mouse or `Alt+Shift+Arrows`, and zoom a pane (`Ctrl+Shift+Enter`).
-- **6 themes** — **Mica**, **Mica Alt**, **Acrylic** (Dark / Light / System), **Graphite**, **Phosphor**, and **Obsidian**, plus independent terminal color schemes (Solarized, Dracula, Nord, Gruvbox, One Half Light), protocol-colored badges, indent guides, custom font/zoom, and screen reader mode.
+### UI & themes
+- **Activity bar & Home:** switch between **Connections**, **Port Forwards**, **Snippets**, and **Sync**, or open **Home** over running tabs for **Quick Connect**, **Pinned** hosts (synced via tags), and per-vault **Recent** hosts.
+- **Command palette (`Ctrl+K`):** fuzzy-search hosts and actions (`>` for actions only).
+- **Pane splits:** split terminals side-by-side (`Alt+Shift+=`) or stacked (`Alt+Shift+-`), split with another host, resize with the mouse or `Alt+Shift+Arrows`, and zoom a pane (`Ctrl+Shift+Enter`).
+- **6 themes:** **Mica**, **Mica Alt**, **Acrylic** (Dark / Light / System), **Graphite**, **Phosphor**, and **Obsidian**, plus separate terminal color schemes (Solarized, Dracula, Nord, Gruvbox, One Half Light), custom font/zoom, and screen reader mode.
 
 ## Planned
 
-- **AI Agent Chat** — built-in opt-in assistant alongside your terminals to help troubleshoot output, explain errors, and draft commands or snippets across your hosts.
-- **Enhanced pane splits** — broadcast input to all panes in a tab, split file browsers/RDP/script runner alongside terminals, and restore split layouts across restarts.
+- **AI Agent Chat:** an optional chat panel next to your terminals to help debug output, explain errors, and draft commands or snippets.
+- **More pane split features:** broadcast input to all panes in a tab, split file browsers/RDP/script runner next to terminals, and restore split layouts after a restart.
 
 ---
 
