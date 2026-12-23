@@ -83,6 +83,7 @@
 ## Planned
 
 - **AI Agent Chat** — built-in opt-in assistant alongside your terminals to help troubleshoot output, explain errors, and draft commands or snippets across your hosts.
+- **Enhanced pane splits** — broadcast input to all panes in a tab, split file browsers/RDP/script runner alongside terminals, and restore split layouts across restarts.
 
 ---
 
