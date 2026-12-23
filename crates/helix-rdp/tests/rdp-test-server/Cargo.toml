@@ -1,0 +1,19 @@
+# The RDP server for helix-rdp's tests: ironrdp-server on TLS or NLA, one red square,
+# prints the input it gets. Its own workspace and lockfile: crates.io ironrdp-server 0.13
+# can't share a lockfile with ironrdp-connector 0.12 (picky =rc.25 vs =rc.26), so it
+# comes from git, and ring only (no aws-lc, no cmake).
+[package]
+name = "rdp-test-server"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+ironrdp-server = { git = "https://github.com/Devolutions/IronRDP", rev = "f8a9b170f70fbd3d917147e3775d26ff263b5be4", default-features = false, features = ["rustls-ring"] }
+tokio = { version = "1", features = ["full"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "logging", "tls12"] }
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem", "crypto"] }
+async-trait = "0.1"
+bytes = "1"

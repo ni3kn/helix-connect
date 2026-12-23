@@ -1,0 +1,36 @@
+[package]
+name = "helix-rdp"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+
+[dependencies]
+ironrdp-connector = { workspace = true }
+ironrdp-session = { workspace = true }
+ironrdp-tokio = { workspace = true }
+ironrdp-tls = { workspace = true }
+ironrdp-input = { workspace = true }
+ironrdp-displaycontrol = { workspace = true }
+ironrdp-cliprdr = { workspace = true }
+ironrdp-graphics = { workspace = true }
+ironrdp-pdu = { workspace = true }
+ironrdp-dvc = { workspace = true }
+ironrdp-svc = { workspace = true }
+ironrdp-core = { workspace = true }
+arboard = { workspace = true }
+x509-cert = { workspace = true }
+sha2 = { workspace = true }
+sha1 = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+secrecy = { workspace = true }
+tokio = { workspace = true, features = ["io-util"] }
+tokio-util = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+base64 = { workspace = true }
+helix-ssh = { workspace = true }
+russh = { workspace = true }
+tokio = { workspace = true, features = ["test-util", "net"] }

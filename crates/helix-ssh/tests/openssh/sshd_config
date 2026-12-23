@@ -1,0 +1,12 @@
+# Only what the forward tests need. FORWARDING=no in the container's environment turns
+# TCP forwarding off (see entrypoint.sh).
+Port 22
+ListenAddress 0.0.0.0
+ListenAddress ::
+HostKey /etc/ssh/ssh_host_ed25519_key
+PasswordAuthentication yes
+KbdInteractiveAuthentication no
+PermitRootLogin no
+AllowTcpForwarding yes
+GatewayPorts clientspecified
+Subsystem sftp internal-sftp

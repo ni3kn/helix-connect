@@ -1,0 +1,21 @@
+[package]
+name = "helix-ssh"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+
+[dependencies]
+russh = { workspace = true }
+tokio = { workspace = true, features = ["net", "io-util"] }
+thiserror = { workspace = true }
+secrecy = { workspace = true }
+zeroize = { workspace = true }
+rand = { workspace = true }
+serde = { workspace = true }
+helix-shell = { workspace = true }
+async-trait = { workspace = true }
+tokio-util = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }

@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Main window: event listening, setting the Mica window effect (also used to clear it) for the Mica theme, setting the window theme (the light or dark tint of that material, from the Mode setting), and closing the window after the quit question (destroy), dragging files out to the OS, reading the app version for the Settings dialog (app commands and channels need no extra permission).",
+  "windows": ["main"],
+  "permissions": ["core:event:default", "core:window:allow-set-effects", "core:window:allow-set-theme", "core:window:allow-destroy", "drag:default", "core:app:allow-version"]
+}

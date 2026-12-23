@@ -1,0 +1,50 @@
+[package]
+name = "helix-app"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+
+[lib]
+name = "helix_app_lib"
+crate-type = ["rlib"]
+
+[build-dependencies]
+tauri-build = { workspace = true }
+
+[dependencies]
+tauri = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["net", "sync", "io-util"] }
+helix-core = { workspace = true }
+helix-vault = { workspace = true }
+helix-pty = { workspace = true }
+helix-ssh = { workspace = true }
+helix-fs = { workspace = true }
+helix-sftp = { workspace = true }
+helix-shell = { workspace = true }
+helix-shellfs = { workspace = true }
+helix-env = { workspace = true }
+helix-rdp = { workspace = true }
+helix-scripts = { workspace = true }
+helix-sync = { workspace = true }
+base64 = { workspace = true }
+tokio-util = { workspace = true }
+async-trait = { workspace = true }
+tauri-plugin-drag = { workspace = true }
+tauri-plugin-opener = { workspace = true }
+tauri-plugin-updater = { workspace = true }
+notify-debouncer-mini = { workspace = true }
+arboard = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+helix-fs = { workspace = true, features = ["testing"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_UI_Shell", "Win32_Foundation", "Win32_System_Registry", "Win32_UI_Input_KeyboardAndMouse"] }

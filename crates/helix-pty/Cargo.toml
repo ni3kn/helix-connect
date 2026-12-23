@@ -1,0 +1,10 @@
+[package]
+name = "helix-pty"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+
+[dependencies]
+helix-core = { workspace = true }
+portable-pty = { workspace = true }
+thiserror = { workspace = true }

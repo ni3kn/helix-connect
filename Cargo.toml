@@ -1,0 +1,81 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/helix-core",
+    "crates/helix-vault",
+    "crates/helix-pty",
+    "crates/helix-ssh",
+    "crates/helix-fs",
+    "crates/helix-sftp",
+    "crates/helix-shell",
+    "crates/helix-env",
+    "crates/helix-shellfs",
+    "crates/helix-rdp",
+    "crates/helix-scripts",
+    "crates/helix-sync",
+    "app/src-tauri",
+]
+# The RDP test server has its own workspace and lockfile (see its Cargo.toml).
+exclude = ["crates/helix-rdp/tests/rdp-test-server"]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2024"
+license-file = "LICENSE"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4", "serde"] }
+thiserror = "2"
+argon2 = "0.5"
+chacha20poly1305 = "0.10"
+rand = "0.8"
+base64 = "0.22"
+secrecy = "0.10"
+zeroize = "1"
+dirs = "6"
+portable-pty = "0.9"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+tauri = { version = "2", features = [] }
+tauri-build = { version = "2", features = [] }
+tempfile = "3"
+# ring instead of the default aws-lc-rs: no CMake/NASM needed on Windows.
+russh = { version = "0.65", default-features = false, features = ["ring", "flate2", "rsa"] }
+helix-core = { path = "crates/helix-core" }
+helix-vault = { path = "crates/helix-vault" }
+helix-pty = { path = "crates/helix-pty" }
+helix-ssh = { path = "crates/helix-ssh" }
+async-trait = "0.1"
+tokio-util = "0.7"
+helix-fs = { path = "crates/helix-fs" }
+helix-sftp = { path = "crates/helix-sftp" }
+helix-shell = { path = "crates/helix-shell" }
+helix-env = { path = "crates/helix-env" }
+helix-shellfs = { path = "crates/helix-shellfs" }
+russh-sftp = "3.0.1"
+tauri-plugin-drag = "2.1.1"
+tauri-plugin-opener = "2.7.3"
+tauri-plugin-updater = { version = "2", default-features = false, features = ["native-tls", "zip"] }
+notify-debouncer-mini = "0.7"
+helix-rdp = { path = "crates/helix-rdp" }
+helix-scripts = { path = "crates/helix-scripts" }
+helix-sync = { path = "crates/helix-sync" }
+# RDP (step 7). Sub-crates, not the `ironrdp` meta crate (stale picky pin).
+ironrdp-connector = "0.12"
+ironrdp-session = "0.13"
+ironrdp-tokio = "0.12"
+# ring, not aws-lc-rs: lighter, and `cargo tree -i aws-lc-rs` stays empty.
+ironrdp-tls = { version = "0.3", features = ["rustls-ring"] }
+ironrdp-input = "0.9"
+ironrdp-displaycontrol = "0.10"
+ironrdp-cliprdr = "0.9"
+ironrdp-graphics = "0.11"
+ironrdp-pdu = "0.11"
+ironrdp-dvc = "0.10"
+ironrdp-svc = "0.10"
+ironrdp-core = "0.3"
+arboard = { version = "3", default-features = false }
+x509-cert = "0.3"
+sha2 = "0.11"
+sha1 = "0.11"

@@ -1,0 +1,149 @@
+{
+  "templates": [
+    {
+      "name": "a plain variable",
+      "body": "ping -c 1 {{host}}",
+      "variables": [{ "name": "host", "default": null }],
+      "renders": [{ "values": { "host": "nas" }, "result": "ping -c 1 nas" }]
+    },
+    {
+      "name": "a default",
+      "body": "ssh -p {{port:22}} {{host}}",
+      "variables": [
+        { "name": "port", "default": "22" },
+        { "name": "host", "default": null }
+      ],
+      "renders": [
+        { "values": { "host": "nas" }, "result": "ssh -p 22 nas" },
+        { "values": { "host": "nas", "port": "2222" }, "result": "ssh -p 2222 nas" }
+      ]
+    },
+    {
+      "name": "an empty default",
+      "body": "ls {{flags:}} /tmp",
+      "variables": [{ "name": "flags", "default": "" }],
+      "renders": [
+        { "values": {}, "result": "ls  /tmp" },
+        { "values": { "flags": "-la" }, "result": "ls -la /tmp" }
+      ]
+    },
+    {
+      "name": "spaces around the name",
+      "body": "echo {{  user  }} and {{ user}}",
+      "variables": [{ "name": "user", "default": null }],
+      "renders": [{ "values": { "user": "root" }, "result": "echo root and root" }]
+    },
+    {
+      "name": "spaces in the default stay",
+      "body": "[{{ host : db }}]",
+      "variables": [{ "name": "host", "default": " db " }],
+      "renders": [
+        { "values": {}, "result": "[ db ]" },
+        { "values": { "host": "x" }, "result": "[x]" }
+      ]
+    },
+    {
+      "name": "a repeated variable takes the default of its first occurrence with one",
+      "body": "{{env}}-{{env:prod}}-{{env:test}}",
+      "variables": [{ "name": "env", "default": "prod" }],
+      "renders": [
+        { "values": {}, "result": "prod-prod-prod" },
+        { "values": { "env": "dev" }, "result": "dev-dev-dev" }
+      ]
+    },
+    {
+      "name": "a Go template stays",
+      "body": "docker ps --format '{{.Names}}'",
+      "variables": [],
+      "renders": [{ "values": {}, "result": "docker ps --format '{{.Names}}'" }]
+    },
+    {
+      "name": "a Go template with spaces stays",
+      "body": "docker ps --format '{{ .Status }}' {{name}}",
+      "variables": [{ "name": "name", "default": null }],
+      "renders": [{ "values": { "name": "web" }, "result": "docker ps --format '{{ .Status }}' web" }]
+    },
+    {
+      "name": "an opening without a closing stays",
+      "body": "echo {{host and {{port:80",
+      "variables": [],
+      "renders": [{ "values": {}, "result": "echo {{host and {{port:80" }]
+    },
+    {
+      "name": "a default ends at the first closing",
+      "body": "{{a:b}}c}}",
+      "variables": [{ "name": "a", "default": "b" }],
+      "renders": [
+        { "values": {}, "result": "bc}}" },
+        { "values": { "a": "x" }, "result": "xc}}" }
+      ]
+    },
+    {
+      "name": "a missing value",
+      "body": "scp {{file}} {{host}}:{{dir:/tmp}}",
+      "variables": [
+        { "name": "file", "default": null },
+        { "name": "host", "default": null },
+        { "name": "dir", "default": "/tmp" }
+      ],
+      "renders": [
+        { "values": { "host": "nas" }, "error": "file" },
+        { "values": { "file": "a.txt" }, "error": "host" },
+        { "values": { "file": "a.txt", "host": "" }, "error": "host" },
+        { "values": { "file": "a.txt", "host": "nas", "dir": "" }, "result": "scp a.txt nas:" }
+      ]
+    },
+    {
+      "name": "a value is not replaced again",
+      "body": "echo {{a}} {{b}}",
+      "variables": [
+        { "name": "a", "default": null },
+        { "name": "b", "default": null }
+      ],
+      "renders": [{ "values": { "a": "{{b}}", "b": "{{a}}" }, "result": "echo {{b}} {{a}}" }]
+    },
+    {
+      "name": "names are letters, digits and underscores, not starting with a digit",
+      "body": "{{_x1}} {{1x}} {{a-b}} {{ä}} {{x y}}",
+      "variables": [{ "name": "_x1", "default": null }],
+      "renders": [{ "values": { "_x1": "ok" }, "result": "ok {{1x}} {{a-b}} {{ä}} {{x y}}" }]
+    },
+    {
+      "name": "braces around a variable",
+      "body": "{{{x}}} and {{{{y}}}}",
+      "variables": [
+        { "name": "x", "default": null },
+        { "name": "y", "default": null }
+      ],
+      "renders": [{ "values": { "x": "1", "y": "2" }, "result": "{1} and {{2}}" }]
+    },
+    {
+      "name": "multi-line body with non-ASCII text",
+      "body": "echo 'é ✓ {{greeting:hé}}'\nif true; then\n  echo {{greeting}}\nfi\n",
+      "variables": [{ "name": "greeting", "default": "hé" }],
+      "renders": [{ "values": {}, "result": "echo 'é ✓ hé'\nif true; then\n  echo hé\nfi\n" }]
+    }
+  ],
+  "compatible": [
+    { "target": "local", "dialect": "sh", "platform": "windows", "reason": "sh doesn't run on Windows itself; use a WSL entry" },
+    { "target": "local", "dialect": "sh", "platform": "unix", "reason": null },
+    { "target": "local", "dialect": "pwsh", "platform": "windows", "reason": null },
+    { "target": "local", "dialect": "pwsh", "platform": "unix", "reason": null },
+    { "target": "local", "dialect": "cmd", "platform": "windows", "reason": null },
+    { "target": "local", "dialect": "cmd", "platform": "unix", "reason": "cmd runs only on Windows" },
+    { "target": "ssh", "dialect": "sh", "platform": "windows", "reason": null },
+    { "target": "ssh", "dialect": "pwsh", "platform": "windows", "reason": null },
+    { "target": "ssh", "dialect": "cmd", "platform": "windows", "reason": "cmd runs only on this PC" },
+    { "target": "ssh", "dialect": "pwsh", "platform": "unix", "reason": null },
+    { "target": "wsl", "dialect": "sh", "platform": "windows", "reason": null },
+    { "target": "wsl", "dialect": "pwsh", "platform": "windows", "reason": "PowerShell runs only on this PC and SSH hosts" },
+    { "target": "wsl", "dialect": "cmd", "platform": "windows", "reason": "cmd runs only on this PC" },
+    { "target": "container", "dialect": "sh", "platform": "windows", "reason": null },
+    { "target": "container", "dialect": "sh", "platform": "unix", "reason": null },
+    { "target": "container", "dialect": "pwsh", "platform": "unix", "reason": "PowerShell runs only on this PC and SSH hosts" },
+    { "target": "container", "dialect": "cmd", "platform": "windows", "reason": "cmd runs only on this PC" },
+    { "target": "pod", "dialect": "sh", "platform": "unix", "reason": null },
+    { "target": "pod", "dialect": "pwsh", "platform": "windows", "reason": "PowerShell runs only on this PC and SSH hosts" },
+    { "target": "pod", "dialect": "cmd", "platform": "unix", "reason": "cmd runs only on this PC" }
+  ]
+}

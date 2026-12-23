@@ -1,0 +1,19 @@
+[package]
+name = "helix-sync"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+
+[dependencies]
+helix-core = { workspace = true }
+helix-shell = { workspace = true }
+helix-vault = { workspace = true }
+secrecy = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["rt", "time", "io-util", "macros"] }
+tokio-util = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

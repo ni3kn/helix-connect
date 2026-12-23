@@ -1,0 +1,470 @@
+/* Themes are token sets on :root[data-theme]; components only use the tokens.
+   The Mica palette backs three themes (Mica, Mica Alt = default, Acrylic) that differ only in window material.
+   .mica-on is added once a Windows 11 material is live;
+   otherwise the Mica palette falls back to the opaque surfaces below. */
+:root,
+:root[data-theme="mica"] {
+  --bg: #1b1f23;
+  --bg-chrome: #16191d;
+  --bg-side: #20242a;
+  --bg-raised: #272c33;
+  /* Standalone card on the window itself (lock screen). */
+  --bg-card: #23272d;
+  --popup-blur: 0px;
+  --bg-hover: rgba(255, 255, 255, 0.06);
+  --bg-field: rgba(255, 255, 255, 0.05);
+  --sel: rgba(255, 255, 255, 0.08);
+  --border: rgba(255, 255, 255, 0.08);
+  /* Edge of text fields: 3:1 against the field, unlike the faint --border dividers. */
+  --border-input: #8d939c;
+  /* Text, secondary text and the cursor/active marker on a --sel row. */
+  --sel-fg: var(--text);
+  --sel-fg-dim: var(--text-dim);
+  --sel-mark: var(--accent);
+  /* Structural edges between sidebar, tab bar, panel and status bar. */
+  --edge: transparent;
+  --panel-radius: 10px;
+  --tab-mark: var(--accent);
+  --text: #f1f3f5;
+  --text-dim: #b3bac3;
+  --accent: #4cc2b4;
+  --on-accent: #06201d;
+  --danger: #ff929b;
+  /* Protocol badges (.kind-badge), dark values; Graphite and Obsidian repeat them, Phosphor has none. */
+  --kind-ssh: #5fd38a;
+  --kind-rdp: #8fc3ff;
+  --kind-docker: #4dd4e6;
+  --kind-k8s: #cfb6ff;
+  --kind-wsl: #ffa766;
+  /* Light enough to keep the window's tint, blurred enough that terminal text is unreadable. */
+  --scrim: rgba(16, 18, 22, 0.42);
+  --scrim-blur: 28px;
+  --radius: 6px;
+  --radius-lg: 12px;
+  --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Cascadia Mono", "IBM Plex Mono", Consolas, "DejaVu Sans Mono", monospace;
+  --font-term: "Cascadia Mono", "IBM Plex Mono", Consolas, "DejaVu Sans Mono", monospace;
+  --term-bg: #121519;
+  --term-fg: #dfe4ea;
+  --term-cursor: #4cc2b4;
+  --term-sel: rgba(76, 194, 180, 0.3);
+  color-scheme: dark;
+}
+
+:root[data-theme="mica"].mica-on {
+  --bg: transparent;
+  --bg-chrome: transparent;
+  --bg-side: rgba(255, 255, 255, 0.035);
+  /* Popups stay readable over content but blur it, so they pick up the window's tint. */
+  --bg-raised: rgba(30, 34, 40, 0.74);
+  --popup-blur: 24px;
+  --bg-card: rgba(255, 255, 255, 0.06);
+  --term-bg: rgba(16, 18, 21, 0.72);
+}
+
+/* Acrylic lets a bright wallpaper through almost unchanged, so its text-bearing surfaces get a dense tint. */
+:root[data-theme="mica"].mica-on.acrylic {
+  --bg-chrome: rgba(22, 25, 29, 0.56);
+  --bg-side: rgba(26, 29, 34, 0.64);
+  --bg-raised: rgba(30, 34, 40, 0.8);
+}
+
+/* Light mode (Mode setting), Mica family only. These rules come after the dark ones: at
+   equal specificity they win (theme.contrast.test.ts checks the order). */
+:root[data-theme="mica"][data-mode="light"] {
+  --bg: #f3f3f3;
+  --bg-chrome: #ebebeb;
+  --bg-side: #f7f7f7;
+  --bg-raised: #ffffff;
+  --bg-card: #fbfbfb;
+  --bg-hover: rgba(0, 0, 0, 0.05);
+  --bg-field: rgba(255, 255, 255, 0.7);
+  --sel: rgba(0, 0, 0, 0.06);
+  --border: rgba(0, 0, 0, 0.1);
+  --border-input: #7a7a7a;
+  --text: #121212;
+  --text-dim: #4f4f4f;
+  --accent: #00665c;
+  --on-accent: #ffffff;
+  --danger: #a8202c;
+  --kind-ssh: #0d5c2c;
+  --kind-rdp: #17489c;
+  --kind-docker: #005566;
+  --kind-k8s: #5b32a8;
+  --kind-wsl: #823b00;
+  --scrim: rgba(243, 243, 243, 0.5);
+  --term-bg: #fbfbfb;
+  --term-fg: #1f2328;
+  --term-cursor: #00665c;
+  --term-sel: rgba(0, 102, 92, 0.2);
+  color-scheme: light;
+}
+
+:root[data-theme="mica"][data-mode="light"].mica-on {
+  --bg: transparent;
+  --bg-chrome: transparent;
+  --bg-side: rgba(255, 255, 255, 0.4);
+  --bg-raised: rgba(250, 250, 250, 0.82);
+  --bg-card: rgba(255, 255, 255, 0.6);
+  --term-bg: rgba(252, 252, 252, 0.9);
+}
+
+/* Acrylic shows a dark wallpaper through almost unchanged, so its text-bearing surfaces get a dense tint. */
+:root[data-theme="mica"][data-mode="light"].mica-on.acrylic {
+  --bg-chrome: rgba(243, 243, 243, 0.7);
+  --bg-side: rgba(247, 247, 247, 0.76);
+  --bg-raised: rgba(250, 250, 250, 0.88);
+  --term-bg: rgba(252, 252, 252, 0.92);
+}
+
+:root[data-theme="graphite"] {
+  --bg: #141311;
+  --bg-chrome: #0f0e0c;
+  --bg-side: #191815;
+  --bg-raised: #1d1c18;
+  --bg-card: #1d1c18;
+  --popup-blur: 0px;
+  --bg-hover: #211f1b;
+  --bg-field: #11100e;
+  --sel: #25231e;
+  --border: #2a2823;
+  --border-input: #6f6a5d;
+  --edge: #2a2823;
+  --panel-radius: 0px;
+  --tab-mark: #f2a93b;
+  --text: #ece6da;
+  --text-dim: #948d80;
+  --accent: #f2a93b;
+  --on-accent: #1a1204;
+  --danger: #ff6b5c;
+  --kind-ssh: #5fd38a;
+  --kind-rdp: #8fc3ff;
+  --kind-docker: #4dd4e6;
+  --kind-k8s: #cfb6ff;
+  --kind-wsl: #ffa766;
+  --scrim: rgba(12, 11, 9, 0.92);
+  --scrim-blur: 0px;
+  --radius: 3px;
+  --radius-lg: 4px;
+  --font-ui: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", Consolas, "DejaVu Sans Mono", monospace;
+  --font-term: "IBM Plex Mono", "Cascadia Mono", Consolas, monospace;
+  --term-bg: #141311;
+  --term-fg: #d9d2c4;
+  --term-cursor: #f2a93b;
+  --term-sel: rgba(242, 169, 59, 0.28);
+}
+
+:root[data-theme="phosphor"] {
+  --bg: #070a08;
+  --bg-chrome: #050705;
+  --bg-side: #080c09;
+  --bg-raised: #0b110d;
+  --bg-card: #0b110d;
+  --popup-blur: 0px;
+  --bg-hover: #0f1a12;
+  --bg-field: #050705;
+  --sel: #3dff8f;
+  --border: #1d3324;
+  --border-input: #3f6e4e;
+  --sel-fg: var(--on-accent);
+  --sel-fg-dim: var(--on-accent);
+  --sel-mark: var(--on-accent);
+  --edge: #1d3324;
+  --panel-radius: 0px;
+  --tab-mark: transparent;
+  --text: #b8f5c8;
+  --text-dim: #5d8e6b;
+  --accent: #3dff8f;
+  --on-accent: #031007;
+  --danger: #ff5f5f;
+  /* No protocol colours: the badges keep their border and the dim text. */
+  --kind-ssh: var(--text-dim);
+  --kind-rdp: var(--text-dim);
+  --kind-docker: var(--text-dim);
+  --kind-k8s: var(--text-dim);
+  --kind-wsl: var(--text-dim);
+  --scrim: rgba(3, 6, 4, 0.94);
+  --scrim-blur: 0px;
+  --radius: 0px;
+  --radius-lg: 0px;
+  --font-ui: "Martian Mono", "IBM Plex Mono", monospace;
+  --font-mono: "Martian Mono", "IBM Plex Mono", monospace;
+  --font-term: "IBM Plex Mono", "Cascadia Mono", Consolas, monospace;
+  --term-bg: #070a08;
+  --term-fg: #9fe6b3;
+  --term-cursor: #3dff8f;
+  --term-sel: rgba(61, 255, 143, 0.25);
+}
+
+/* Dark only, no window material; fonts, radii, --popup-blur and the --sel-* colours come from :root. */
+:root[data-theme="obsidian"] {
+  --bg: #0c1017;
+  --bg-chrome: #090c12;
+  --bg-side: #0f141e;
+  --bg-raised: #131a26;
+  --bg-card: #131a26;
+  --bg-hover: rgba(255, 255, 255, 0.06);
+  --bg-field: rgba(255, 255, 255, 0.05);
+  --sel: rgba(56, 189, 248, 0.15);
+  --border: rgba(148, 163, 184, 0.13);
+  --border-input: #64748b;
+  --edge: #1c2330;
+  --tab-mark: var(--accent);
+  --text: #eef2f8;
+  --text-dim: #94a3b8;
+  --accent: #38bdf8;
+  --on-accent: #04131f;
+  --danger: #ff8f98;
+  --kind-ssh: #5fd38a;
+  --kind-rdp: #8fc3ff;
+  --kind-docker: #4dd4e6;
+  --kind-k8s: #cfb6ff;
+  --kind-wsl: #ffa766;
+  --scrim: rgba(7, 10, 15, 0.92);
+  --scrim-blur: 0px;
+  --term-bg: #070a0f;
+  --term-fg: #d8dee9;
+  --term-cursor: #38bdf8;
+  --term-sel: rgba(56, 189, 248, 0.3);
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 14px;
+}
+
+/* Read by screen readers, not shown. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+:root[data-theme="phosphor"] body {
+  font-size: 12.5px;
+}
+
+button {
+  font: inherit;
+  color: var(--text);
+  background: var(--bg-field);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 6px 12px;
+  cursor: pointer;
+  transition: background-color 120ms ease-out, border-color 120ms ease-out;
+}
+
+button:hover {
+  background: var(--bg-hover);
+}
+
+button:focus-visible,
+select:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+
+button.primary:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+/* A faded accent turns muddy on glass, so disabled primaries go neutral instead. */
+button.primary:disabled {
+  opacity: 1;
+  background: var(--bg-field);
+  border-color: var(--border);
+  color: var(--text-dim);
+}
+
+button.danger {
+  color: var(--danger);
+}
+
+input,
+select {
+  font: inherit;
+  color: var(--text);
+  background: var(--bg-field);
+  border: 1px solid var(--border-input);
+  border-radius: var(--radius);
+  padding: 7px 10px;
+  width: 100%;
+  transition: border-color 120ms ease-out, box-shadow 120ms ease-out;
+}
+
+/* One focus ring: accent border plus a soft halo, instead of border and outline stacked. */
+input:focus,
+select:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--term-sel);
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--text-dim);
+  opacity: 1;
+}
+
+select option {
+  background: var(--bg-raised);
+}
+
+label {
+  display: grid;
+  gap: 6px;
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+.error {
+  color: var(--danger);
+  font-size: 13px;
+}
+
+.ic {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* xterm: thin scrollbar that blends with the terminal instead of a grey system bar. */
+.xterm .xterm-viewport {
+  background-color: transparent !important;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+.xterm .xterm-viewport::-webkit-scrollbar {
+  width: 8px;
+}
+.xterm .xterm-viewport::-webkit-scrollbar-track {
+  background: transparent;
+}
+.xterm .xterm-viewport::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 4px;
+}
+
+/* Protocol badges (Connections tree, Home cards): the label in the protocol's colour, set by its
+   tone class through --tone; a local shell has none and stays dim. Like the old kind text it
+   gives way to an ellipsis in a narrow sidebar. */
+.kind-badge {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 5px;
+  border: 1px solid color-mix(in srgb, currentColor 45%, transparent);
+  border-radius: var(--radius);
+  color: var(--tone, var(--text-dim));
+  font: 600 11px/16px var(--font-mono);
+  text-transform: uppercase;
+}
+.kind-ssh {
+  --tone: var(--kind-ssh);
+}
+.kind-rdp {
+  --tone: var(--kind-rdp);
+}
+.kind-docker {
+  --tone: var(--kind-docker);
+}
+.kind-k8s {
+  --tone: var(--kind-k8s);
+}
+.kind-wsl {
+  --tone: var(--kind-wsl);
+}
+/* Phosphor writes everything in lowercase; the badge's own uppercase would win over the sidebar's. */
+:root[data-theme="phosphor"] .kind-badge {
+  text-transform: lowercase;
+}
+
+/* Port forwards: the direction badge and the status dot (tree row and overview). The
+   status is also in the row's text, so the colour never carries it alone. */
+.fwd-badge {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--border-input);
+  border-radius: 4px;
+  font: 600 11px var(--font-mono);
+  color: var(--text-dim);
+}
+.fwd-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-dim);
+}
+.fwd-dot.tone-idle {
+  background: none;
+  box-shadow: inset 0 0 0 1.5px var(--text-dim);
+}
+.fwd-dot.tone-starting {
+  animation: fwd-blink 1s ease-in-out infinite;
+}
+.fwd-dot.tone-ok {
+  background: #3fb950;
+}
+.fwd-dot.tone-warn {
+  background: #e3a03a;
+}
+.fwd-dot.tone-error {
+  background: var(--danger);
+}
+@keyframes fwd-blink {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+  }
+  .fwd-dot.tone-starting {
+    animation: none;
+    opacity: 0.5;
+  }
+}
