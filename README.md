@@ -80,6 +80,10 @@
 - **Pane splits** — split terminal tabs side-by-side (`Alt+Shift+=`) or stacked (`Alt+Shift+-`), split with another host, resize with mouse or `Alt+Shift+Arrows`, and zoom a pane (`Ctrl+Shift+Enter`).
 - **6 themes** — **Mica**, **Mica Alt**, **Acrylic** (Dark / Light / System), **Graphite**, **Phosphor**, and **Obsidian**, plus independent terminal color schemes (Solarized, Dracula, Nord, Gruvbox, One Half Light), protocol-colored badges, indent guides, custom font/zoom, and screen reader mode.
 
+## Planned
+
+- **AI Agent Chat** — built-in opt-in assistant alongside your terminals to help troubleshoot output, explain errors, and draft commands or snippets across your hosts.
+
 ---
 
 ## Keyboard shortcuts
