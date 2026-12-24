@@ -399,3 +399,40 @@ export interface ConflictCopy {
 export interface Cloned {
   backup: string | null;
 }
+
+export type ImportFormat = "ssh_config" | "m_remote_ng_xml" | "csv";
+export type ImportProtocol = "ssh" | "rdp";
+
+export interface ImportedHost {
+  name: string;
+  groups: string[];
+  protocol: ImportProtocol;
+  host: string;
+  port: number;
+  user: string;
+  domain: string | null;
+  tags: string[];
+  jumpHost: string | null;
+  skippedEncryptedPassword: boolean;
+}
+
+export interface ImportPreview {
+  format: ImportFormat;
+  defaultGroupName: string;
+  hosts: ImportedHost[];
+  skipped: string[];
+  passwordCount: number;
+  encryptedPasswordCount: number;
+}
+
+export type ImportTarget =
+  | { mode: "new_group"; name: string }
+  | { mode: "existing_group"; id: NodeId }
+  | { mode: "root" };
+
+export interface ImportResult {
+  importedHosts: number;
+  createdGroups: number;
+  importedPasswords: number;
+  skipped: string[];
+}

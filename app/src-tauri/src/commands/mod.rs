@@ -3,6 +3,7 @@ pub mod docker;
 pub mod edit;
 pub mod files;
 pub mod forwards;
+pub mod import;
 pub mod k8s;
 pub mod keys;
 pub mod known_hosts;

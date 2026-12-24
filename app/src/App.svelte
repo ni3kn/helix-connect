@@ -13,6 +13,7 @@
   import Terminal from "./lib/Terminal.svelte";
   import RdpView from "./lib/RdpView.svelte";
   import KeyManager from "./lib/KeyManager.svelte";
+  import ImportDialog from "./lib/ImportDialog.svelte";
   import ConfirmDialog from "./lib/ConfirmDialog.svelte";
   import FileBrowser from "./lib/FileBrowser.svelte";
   import { isReloadKey } from "./lib/reloadKey";
@@ -79,6 +80,7 @@
   // The recently opened hosts of this vault (Home's Recent), newest first.
   let recentIds = $state<string[]>([]);
   let managingKeys = $state(false);
+  let importOpen = $state(false);
   let syncOpen = $state(false);
   // Bumped by "Reload" in the node editor: it opens anew on the stored version.
   let editorGen = $state(0);
@@ -183,6 +185,7 @@
     nodes = [];
     editing = null;
     managingKeys = false;
+    importOpen = false;
     syncOpen = false;
     sync.locked();
     showingShortcuts = false;
@@ -1201,6 +1204,7 @@
       onOpenK8s={openK8s}
       onAddK8s={addK8s}
       locked={!status?.unlocked}
+      onImport={() => (importOpen = true)}
       onKeys={() => (managingKeys = true)}
       onSync={() => (syncOpen = true)}
       view={sidebar.view}
@@ -1482,6 +1486,21 @@
 
 {#if managingKeys}
   <KeyManager onClose={() => (managingKeys = false)} />
+{/if}
+
+{#if importOpen}
+  <ImportDialog
+    {nodes}
+    onImported={(res) => {
+      importOpen = false;
+      void refreshNodes();
+      const parts = [`Imported ${res.importedHosts} ${res.importedHosts === 1 ? "host" : "hosts"}`];
+      if (res.createdGroups > 0) parts.push(`${res.createdGroups} ${res.createdGroups === 1 ? "group" : "groups"}`);
+      if (res.skipped.length > 0) parts.push(`${res.skipped.length} skipped`);
+      notice = parts.join(" · ");
+    }}
+    onClose={() => (importOpen = false)}
+  />
 {/if}
 
 {#if syncOpen && status?.unlocked}

@@ -76,6 +76,7 @@
     openLive?: Set<string>;
     /** The vault is locked: live lists stay cleared and are not loaded. */
     locked?: boolean;
+    onImport: () => void;
     onKeys: () => void;
     /** Opens the vault sync dialog (from the Sync view). */
     onSync: () => void;
@@ -110,6 +111,7 @@
     onAddK8s,
     openLive = new Set<string>(),
     locked = false,
+    onImport,
     onKeys,
     onSync,
     view,
@@ -920,6 +922,9 @@
         </button>
         <button class="icon square" title="New group" aria-label="New group" onclick={() => onNew(null, "group")}>
           <Icon name="folderPlus" />
+        </button>
+        <button class="icon square" title="Import connections" aria-label="Import connections" onclick={onImport}>
+          <Icon name="download" />
         </button>
         <button class="icon square" title="SSH keys" aria-label="SSH keys" onclick={onKeys}>
           <Icon name="key" />

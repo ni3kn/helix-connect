@@ -1,5 +1,6 @@
 //! Helix core model: nodes, the connection tree and shared types.
 
+pub mod import;
 mod node;
 mod snippet;
 mod tree;

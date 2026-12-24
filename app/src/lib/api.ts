@@ -10,6 +10,10 @@ import type {
   Distro,
   FsOpened,
   HostRef,
+  ImportFormat,
+  ImportPreview,
+  ImportResult,
+  ImportTarget,
   K8sContextInfo,
   K8sNamespaces,
   K8sScope,
@@ -74,6 +78,16 @@ export const api = {
   nodeDelete: (id: NodeId) => invoke<void>("node_delete", { id }),
   /** Pins `id` to Home or unpins it: only its tag changes, in one step in the backend. */
   nodeSetPinned: (id: NodeId, pinned: boolean) => invoke<void>("node_set_pinned", { id, pinned }),
+  importReadSshConfig: () => invoke<string | null>("import_read_ssh_config"),
+  importPreview: (filename: string | null, content: string, format: ImportFormat | null = null) =>
+    invoke<ImportPreview>("import_preview", { filename, content, format }),
+  importCommit: (
+    filename: string | null,
+    content: string,
+    format: ImportFormat | null,
+    target: ImportTarget,
+    importPasswords: boolean,
+  ) => invoke<ImportResult>("import_commit", { filename, content, format, target, importPasswords }),
   termOpen: (
     nodeId: NodeId | null,
     cols: number,
