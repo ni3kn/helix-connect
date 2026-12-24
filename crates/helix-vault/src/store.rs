@@ -55,6 +55,28 @@ struct Header {
     /// AEAD tag over the canonical header fields sealed under `data_key`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     mac: Option<String>,
+    /// AEAD tag over the canonical header fields sealed under the *previous* `data_key`
+    /// during a key rotation, allowing synced peers to verify a legitimate rekey.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    prev_mac: Option<String>,
+}
+
+/// Outcome of verifying a remote `vault.json` update under the local vault's data key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeaderUpdate {
+    /// Authenticated under the current data key (same key, e.g. password rewrap).
+    SameKey { epoch: u64 },
+    /// Authenticated via `prev_mac` under the current data key (data key was rotated).
+    KeyRotated { epoch: u64 },
+}
+
+const REKEY_JOURNAL_FILE: &str = ".rekey-journal.json";
+
+#[derive(Serialize, Deserialize)]
+struct RekeyJournal {
+    staging: String,
+    files: Vec<String>,
+    committed: bool,
 }
 
 /// Wrapper stored inside every encrypted item; `updated_at` drives sync conflict resolution.
@@ -273,6 +295,7 @@ impl Vault {
     }
 
     pub fn unlock(root: &Path, password: &SecretString) -> Result<Self> {
+        recover_rekey(root)?;
         let header_bytes = read_bounded_header(&root.join(HEADER_FILE))?;
         let header: Header = serde_json::from_slice(&header_bytes)?;
         if header.version != FORMAT_VERSION {
@@ -303,6 +326,17 @@ impl Vault {
             .as_slice()
             .try_into()
             .map_err(|_| VaultError::Corrupt("data key length".into()))?;
+        if let Some(mac_b64) = header.mac.as_deref() {
+            let mac_bytes = B64
+                .decode(mac_b64)
+                .map_err(|_| VaultError::Corrupt("invalid header authentication tag".into()))?;
+            crypto::open(&key, &header_aad(&header), &mac_bytes)
+                .map_err(|_| VaultError::Corrupt("header authentication failed".into()))?;
+        } else if header.epoch.is_some() {
+            return Err(VaultError::Corrupt(
+                "missing header authentication tag".into(),
+            ));
+        }
         let vault = Self {
             root: root.to_path_buf(),
             data_key: Zeroizing::new(key),
@@ -322,12 +356,14 @@ impl Vault {
         Ok(())
     }
 
-    /// Generates a new random data key, re-encrypts every item, trust file and local sync
-    /// token in a private staging directory, and atomically switches them into place
-    /// together with an updated header (`epoch + 1`). Old headers/passwords cannot
-    /// decrypt items written under the new key.
+    /// Generates a new random data key, re-encrypts every item, conflict copy, trust file
+    /// and local sync token in a private staging directory with a durable journal, and
+    /// commits them with an updated header (`epoch + 1`, authenticated with both `mac`
+    /// and `prev_mac`). A crash mid-commit is rolled back or completed automatically on
+    /// the next `Vault::unlock`.
     pub fn rekey_password(&mut self, new_password: &SecretString, kdf: KdfParams) -> Result<()> {
-        let current = self.read_header()?;
+        let current_bytes = read_bounded_header(&self.root.join(HEADER_FILE))?;
+        let current: Header = serde_json::from_slice(&current_bytes)?;
         let next_epoch = current.epoch.unwrap_or(0).saturating_add(1);
         let new_key = crypto::random_key();
 
@@ -350,14 +386,21 @@ impl Vault {
                 let name = entry?.file_name();
                 let Some(name) = name.to_str() else { continue };
                 let rel = format!("{dir}/{name}");
-                if let VaultPath::Item { kind, id } = VaultPath::parse(&rel) {
-                    rel_paths.push((rel, kind.aad_kind(), id));
+                match VaultPath::parse(&rel) {
+                    VaultPath::Item { kind, id } | VaultPath::ConflictCopy { kind, id, .. } => {
+                        rel_paths.push((rel, kind.aad_kind(), id));
+                    }
+                    _ => {}
                 }
             }
         }
 
-        let staging = self.root.join(format!(".rekey-{}", hex_id()));
-        create_private_dir_all(&staging)?;
+        let staging_name = format!(".rekey-{}", hex_id());
+        let staging = self.root.join(&staging_name);
+        let new_dir = staging.join("new");
+        let old_dir = staging.join("old");
+        create_private_dir_all(&new_dir)?;
+        create_private_dir_all(&old_dir)?;
         let staged = (|| -> Result<Vec<String>> {
             let mut written = Vec::with_capacity(rel_paths.len());
             for (rel, aad_kind, id) in &rel_paths {
@@ -366,16 +409,29 @@ impl Vault {
                 let plain = crypto::open(&self.data_key, aad.as_bytes(), &sealed)
                     .map_err(|_| VaultError::Corrupt(rel.clone()))?;
                 let resealed = crypto::seal(&new_key, aad.as_bytes(), &plain);
-                let dst = staging.join(rel);
-                if let Some(parent) = dst.parent() {
+                let old_dst = old_dir.join(rel);
+                let new_dst = new_dir.join(rel);
+                if let Some(parent) = old_dst.parent() {
                     create_private_dir_all(parent)?;
                 }
-                atomic_write(&dst, &resealed)?;
+                if let Some(parent) = new_dst.parent() {
+                    create_private_dir_all(parent)?;
+                }
+                atomic_write(&old_dst, &sealed)?;
+                atomic_write(&new_dst, &resealed)?;
                 written.push(rel.clone());
             }
-            let header = build_header(&new_key, new_password, kdf, current.vault_id, next_epoch)?;
+            atomic_write(&old_dir.join(HEADER_FILE), &current_bytes)?;
+            let header = build_header(
+                &new_key,
+                new_password,
+                kdf,
+                current.vault_id,
+                next_epoch,
+                Some(&self.data_key),
+            )?;
             atomic_write(
-                &staging.join(HEADER_FILE),
+                &new_dir.join(HEADER_FILE),
                 &serde_json::to_vec_pretty(&header)?,
             )?;
             Ok(written)
@@ -388,14 +444,35 @@ impl Vault {
             }
         };
 
-        for rel in &written {
-            let dst = self.root.join(rel);
-            if let Some(parent) = dst.parent() {
-                create_private_dir_all(parent)?;
+        let journal_path = self.root.join(REKEY_JOURNAL_FILE);
+        let mut journal = RekeyJournal {
+            staging: staging_name,
+            files: written.clone(),
+            committed: false,
+        };
+        atomic_write(&journal_path, &serde_json::to_vec(&journal)?)?;
+
+        let commit = (|| -> Result<()> {
+            for rel in &written {
+                let dst = self.root.join(rel);
+                if let Some(parent) = dst.parent() {
+                    create_private_dir_all(parent)?;
+                }
+                let bytes = fs::read(new_dir.join(rel))?;
+                atomic_write(&dst, &bytes)?;
             }
-            fs::rename(staging.join(rel), &dst)?;
+            let header_bytes = fs::read(new_dir.join(HEADER_FILE))?;
+            atomic_write(&self.root.join(HEADER_FILE), &header_bytes)?;
+            Ok(())
+        })();
+        if let Err(e) = commit {
+            let _ = recover_rekey(&self.root);
+            return Err(e);
         }
-        fs::rename(staging.join(HEADER_FILE), self.root.join(HEADER_FILE))?;
+
+        journal.committed = true;
+        let _ = atomic_write(&journal_path, &serde_json::to_vec(&journal)?);
+        let _ = fs::remove_file(&journal_path);
         let _ = fs::remove_dir_all(&staging);
         sync_dir(Some(&self.root))?;
 
@@ -458,9 +535,10 @@ impl Vault {
     }
 
     /// Cryptographically verifies a candidate remote `vault.json` under this vault's
-    /// data key and returns its epoch. Fails on oversized/corrupt headers, out-of-bounds
-    /// KDF parameters, missing MAC, or invalid MAC.
-    pub fn verify_header_update(&self, bytes: &[u8]) -> Result<u64> {
+    /// data key and returns whether the key stayed the same or was rotated (`prev_mac`).
+    /// Fails on oversized/corrupt headers, out-of-bounds KDF parameters, missing MAC, or
+    /// invalid MAC.
+    pub fn verify_header_update(&self, bytes: &[u8]) -> Result<HeaderUpdate> {
         if bytes.len() as u64 > MAX_HEADER_BYTES {
             return Err(VaultError::Corrupt(
                 "vault header exceeds size limit".into(),
@@ -489,9 +567,20 @@ impl Vault {
         let mac_bytes = B64
             .decode(mac_b64)
             .map_err(|_| VaultError::Corrupt("invalid header authentication tag".into()))?;
-        crypto::open(&self.data_key, &header_aad(&header), &mac_bytes)
-            .map_err(|_| VaultError::Corrupt("header authentication failed".into()))?;
-        Ok(header.epoch.unwrap_or(0))
+        let aad = header_aad(&header);
+        let epoch = header.epoch.unwrap_or(0);
+        if crypto::open(&self.data_key, &aad, &mac_bytes).is_ok() {
+            return Ok(HeaderUpdate::SameKey { epoch });
+        }
+        if let Some(prev_b64) = header.prev_mac.as_deref() {
+            let prev_bytes = B64.decode(prev_b64).map_err(|_| {
+                VaultError::Corrupt("invalid previous header authentication tag".into())
+            })?;
+            if crypto::open(&self.data_key, &aad, &prev_bytes).is_ok() {
+                return Ok(HeaderUpdate::KeyRotated { epoch });
+            }
+        }
+        Err(VaultError::Corrupt("header authentication failed".into()))
     }
 
     fn read_header(&self) -> Result<Header> {
@@ -830,7 +919,7 @@ impl Vault {
         vault_id: Option<String>,
         epoch: u64,
     ) -> Result<()> {
-        let header = build_header(&self.data_key, password, kdf, vault_id, epoch)?;
+        let header = build_header(&self.data_key, password, kdf, vault_id, epoch, None)?;
         atomic_write(
             &self.root.join(HEADER_FILE),
             &serde_json::to_vec_pretty(&header)?,
@@ -1027,6 +1116,7 @@ fn build_header(
     kdf: KdfParams,
     vault_id: Option<String>,
     epoch: u64,
+    prev_key: Option<&[u8; KEY_LEN]>,
 ) -> Result<Header> {
     let salt = crypto::random_bytes::<SALT_LEN>();
     let kek = crypto::derive_key(password.expose_secret().as_bytes(), &salt, kdf)?;
@@ -1039,9 +1129,60 @@ fn build_header(
         wrapped_key: B64.encode(wrapped),
         epoch: Some(epoch),
         mac: None,
+        prev_mac: None,
     };
     header.mac = Some(sign_header(data_key, &header));
+    if let Some(prev) = prev_key {
+        header.prev_mac = Some(sign_header(prev, &header));
+    }
     Ok(header)
+}
+
+/// Completes or rolls back an interrupted `rekey_password` transaction left on disk.
+fn recover_rekey(root: &Path) -> Result<()> {
+    let journal_path = root.join(REKEY_JOURNAL_FILE);
+    let bytes = match fs::read(&journal_path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.into()),
+    };
+    let journal: RekeyJournal = serde_json::from_slice(&bytes)?;
+    if !journal.staging.starts_with(".rekey-")
+        || journal.staging.contains('/')
+        || journal.staging.contains('\\')
+        || journal.staging.contains("..")
+    {
+        return Err(VaultError::Corrupt(
+            "invalid rekey journal staging path".into(),
+        ));
+    }
+    let staging = root.join(&journal.staging);
+    let source = staging.join(if journal.committed { "new" } else { "old" });
+    if source.is_dir() {
+        for rel in journal
+            .files
+            .iter()
+            .map(String::as_str)
+            .chain(std::iter::once(HEADER_FILE))
+        {
+            if rel.starts_with('/') || rel.contains('\\') || rel.contains("..") {
+                return Err(VaultError::Corrupt("invalid rekey journal entry".into()));
+            }
+            let src = source.join(rel);
+            if src.is_file() {
+                let dst = root.join(rel);
+                if let Some(parent) = dst.parent() {
+                    create_private_dir_all(parent)?;
+                }
+                let data = fs::read(&src)?;
+                atomic_write(&dst, &data)?;
+            }
+        }
+    }
+    let _ = fs::remove_file(&journal_path);
+    let _ = fs::remove_dir_all(&staging);
+    sync_dir(Some(root))?;
+    Ok(())
 }
 
 fn create_private_dir_all(dir: &Path) -> std::io::Result<()> {
@@ -1141,7 +1282,10 @@ mod security_tests {
             .change_password(&pw2, KdfParams::INSECURE_FAST)
             .unwrap();
         let updated = fs::read(dir.path().join(HEADER_FILE)).unwrap();
-        assert_eq!(vault.verify_header_update(&updated).unwrap(), 2);
+        assert_eq!(
+            vault.verify_header_update(&updated).unwrap(),
+            HeaderUpdate::SameKey { epoch: 2 }
+        );
 
         // Tamper with a field (epoch or wrapped_key) -> MAC must fail.
         let mut tampered: serde_json::Value = serde_json::from_slice(&updated).unwrap();
@@ -1157,11 +1301,57 @@ mod security_tests {
     }
 
     #[test]
-    fn rekey_password_rotates_data_key_and_invalidates_old_key() {
+    fn unlock_verifies_header_mac_and_rejects_stripped_epoch_header() {
+        let dir = tempfile::tempdir().unwrap();
+        let pw = SecretString::from("password-one".to_string());
+        let _vault = Vault::create(dir.path(), &pw, KdfParams::INSECURE_FAST).unwrap();
+        let raw = fs::read(dir.path().join(HEADER_FILE)).unwrap();
+
+        // Tampering with epoch while wrapped_key stays valid must fail unlock.
+        let mut tampered: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+        tampered["epoch"] = serde_json::json!(99);
+        fs::write(
+            dir.path().join(HEADER_FILE),
+            serde_json::to_vec(&tampered).unwrap(),
+        )
+        .unwrap();
+        assert!(matches!(
+            Vault::unlock(dir.path(), &pw).err(),
+            Some(VaultError::Corrupt(_))
+        ));
+
+        // Stripping MAC while epoch is present must also fail unlock.
+        let mut stripped: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+        stripped.as_object_mut().unwrap().remove("mac");
+        fs::write(
+            dir.path().join(HEADER_FILE),
+            serde_json::to_vec(&stripped).unwrap(),
+        )
+        .unwrap();
+        assert!(matches!(
+            Vault::unlock(dir.path(), &pw).err(),
+            Some(VaultError::Corrupt(_))
+        ));
+
+        // Legacy header without epoch and without mac remains unlockable.
+        let mut legacy: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+        legacy.as_object_mut().unwrap().remove("mac");
+        legacy.as_object_mut().unwrap().remove("epoch");
+        fs::write(
+            dir.path().join(HEADER_FILE),
+            serde_json::to_vec(&legacy).unwrap(),
+        )
+        .unwrap();
+        assert!(Vault::unlock(dir.path(), &pw).is_ok());
+    }
+
+    #[test]
+    fn rekey_password_rotates_data_key_conflict_copies_and_sets_prev_mac() {
         let dir = tempfile::tempdir().unwrap();
         let pw1 = SecretString::from("old-password".to_string());
         let pw2 = SecretString::from("new-password".to_string());
         let mut vault = Vault::create(dir.path(), &pw1, KdfParams::INSECURE_FAST).unwrap();
+        let peer = Vault::unlock(dir.path(), &pw1).unwrap();
         let node = helix_core::Node {
             id: NodeId::new(),
             parent: None,
@@ -1172,6 +1362,12 @@ mod security_tests {
             },
         };
         vault.save_node(&node).unwrap();
+        // Create a conflict copy for the same node.
+        let conflict_rel = ItemKind::Node.conflict_path(&node.id.to_string(), 1700000000);
+        let conflict_sealed = vault
+            .seal("node", &node.id.to_string(), 1700000000, &node)
+            .unwrap();
+        atomic_write(&dir.path().join(&conflict_rel), &conflict_sealed).unwrap();
         vault
             .save_known_hosts("example.com ssh-ed25519 AAAA")
             .unwrap();
@@ -1183,19 +1379,76 @@ mod security_tests {
         assert_ne!(*vault.data_key, *old_key);
         assert_eq!(vault.header_epoch().unwrap(), 2);
 
-        // Old password no longer unlocks; new password unlocks and reads all items.
+        // Peer holding the old data key recognizes the header as a valid KeyRotated update.
+        let rotated_header = fs::read(dir.path().join(HEADER_FILE)).unwrap();
+        assert_eq!(
+            peer.verify_header_update(&rotated_header).unwrap(),
+            HeaderUpdate::KeyRotated { epoch: 2 }
+        );
+
+        // Old password no longer unlocks; new password unlocks and reads items + conflict copies.
         assert!(Vault::unlock(dir.path(), &pw1).is_err());
         let unlocked = Vault::unlock(dir.path(), &pw2).unwrap();
         assert_eq!(unlocked.load_nodes().unwrap().len(), 1);
+        assert_eq!(unlocked.conflict_copies().unwrap().len(), 1);
+        assert_eq!(unlocked.conflict_copies().unwrap()[0].name, "prod");
         assert_eq!(
             unlocked.known_hosts().unwrap(),
             "example.com ssh-ed25519 AAAA"
         );
 
-        // Old data key cannot decrypt the re-encrypted node file.
+        // Old data key cannot decrypt either the node or the re-encrypted conflict copy.
+        let aad = format!("node:{}", node.id);
         let sealed_node =
             fs::read(dir.path().join(ItemKind::Node.path(&node.id.to_string()))).unwrap();
-        let aad = format!("node:{}", node.id);
+        let sealed_conflict = fs::read(dir.path().join(&conflict_rel)).unwrap();
         assert!(crypto::open(&old_key, aad.as_bytes(), &sealed_node).is_err());
+        assert!(crypto::open(&old_key, aad.as_bytes(), &sealed_conflict).is_err());
+    }
+
+    #[test]
+    fn unlock_recovers_interrupted_rekey_rollback_and_commit() {
+        let dir = tempfile::tempdir().unwrap();
+        let pw1 = SecretString::from("old-password".to_string());
+        let vault = Vault::create(dir.path(), &pw1, KdfParams::INSECURE_FAST).unwrap();
+        let node = helix_core::Node {
+            id: NodeId::new(),
+            parent: None,
+            name: "alpha".into(),
+            tags: vec![],
+            kind: helix_core::NodeKind::LocalShell {
+                dialect: helix_core::ShellDialect::Bash,
+            },
+        };
+        vault.save_node(&node).unwrap();
+        let node_rel = ItemKind::Node.path(&node.id.to_string());
+        let old_node = fs::read(dir.path().join(&node_rel)).unwrap();
+        let old_header = fs::read(dir.path().join(HEADER_FILE)).unwrap();
+
+        // Simulate a crash mid-commit (committed: false): live node overwritten with garbage
+        // (different key), while old backup + journal exist.
+        let staging = dir.path().join(".rekey-crash01");
+        create_private_dir_all(&staging.join("old/nodes")).unwrap();
+        create_private_dir_all(&staging.join("new/nodes")).unwrap();
+        fs::write(staging.join("old").join(&node_rel), &old_node).unwrap();
+        fs::write(staging.join("old").join(HEADER_FILE), &old_header).unwrap();
+        fs::write(dir.path().join(&node_rel), b"corrupted-by-partial-rekey").unwrap();
+        let journal = RekeyJournal {
+            staging: ".rekey-crash01".into(),
+            files: vec![node_rel.clone()],
+            committed: false,
+        };
+        fs::write(
+            dir.path().join(REKEY_JOURNAL_FILE),
+            serde_json::to_vec(&journal).unwrap(),
+        )
+        .unwrap();
+
+        // Next unlock must roll back cleanly to the old vault and remove the journal/staging.
+        let recovered = Vault::unlock(dir.path(), &pw1).unwrap();
+        assert_eq!(recovered.load_nodes().unwrap().len(), 1);
+        assert_eq!(recovered.load_nodes().unwrap()[0].name, "alpha");
+        assert!(!dir.path().join(REKEY_JOURNAL_FILE).exists());
+        assert!(!staging.exists());
     }
 }

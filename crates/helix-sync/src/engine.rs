@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use helix_vault::{
-    FOLDER_MARKER, HEADER_FILE, ItemKind, Vault, VaultError, VaultPath, atomic_write,
+    FOLDER_MARKER, HEADER_FILE, HeaderUpdate, ItemKind, Vault, VaultError, VaultPath, atomic_write,
     read_bounded_header,
 };
 use secrecy::SecretString;
@@ -25,8 +25,9 @@ use crate::merge::{self, Crypt, ItemRef, MergeError, Report, Tree};
 /// No conversion of any kind: `.enc` files are binary, and attributes a remote commits
 /// (`working-tree-encoding`, `ident`, a `filter`) must not change their bytes.
 pub const GITATTRIBUTES: &str = "* -text -ident -filter -working-tree-encoding\n";
-/// Temp files, conflict copies and the token stay on this device.
-pub const GITIGNORE: &str = "*.tmp\n*.conflict-*\nsync_token.enc\n/known_hosts\n/rdp_certs\n";
+/// Temp files, rekey staging/journals, conflict copies and the token stay on this device.
+pub const GITIGNORE: &str =
+    "*.tmp\n*.conflict-*\n.rekey-*\nsync_token.enc\n/known_hosts\n/rdp_certs\n";
 pub const COMMIT_MESSAGE: &str = "Helix sync";
 /// Where a fetch puts the remote's `main`.
 pub const REMOTE_REF: &str = "refs/remotes/helix/main";
@@ -59,6 +60,10 @@ pub enum SyncError {
     UnsafeRemote(String),
     #[error("The remote vault header failed authentication or rollback checks: {0}")]
     InvalidHeader(String),
+    #[error(
+        "The vault encryption key was rotated on another device. Lock and unlock with the new master password to continue syncing."
+    )]
+    KeyRotated,
     #[error("{0}")]
     Vault(String),
     #[error("{0}")]
@@ -183,6 +188,12 @@ impl Engine {
 
     pub fn git(&self) -> &Git {
         &self.git
+    }
+
+    /// Acquires exclusive ownership of the sync cycle, waiting for any in-flight sync
+    /// to finish and blocking new ones until the guard drops.
+    pub fn lock_exclusive(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.running.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn phase(&self, phase: Phase) {
@@ -455,14 +466,20 @@ fn integrate(repo: &Repo<'_>, vault: &Vault, remote_head: &str) -> Result<Report
         let remote_bytes = remote_header
             .as_deref()
             .ok_or_else(|| SyncError::InvalidHeader("missing remote header".into()))?;
-        let remote_epoch = vault
+        let update = vault
             .verify_header_update(remote_bytes)
             .map_err(|e| SyncError::InvalidHeader(e.to_string()))?;
         let local_epoch = vault.header_epoch()?;
+        let remote_epoch = match update {
+            HeaderUpdate::SameKey { epoch } | HeaderUpdate::KeyRotated { epoch } => epoch,
+        };
         if remote_epoch <= local_epoch {
             return Err(SyncError::InvalidHeader(format!(
                 "remote epoch {remote_epoch} is not newer than local epoch {local_epoch}"
             )));
+        }
+        if matches!(update, HeaderUpdate::KeyRotated { .. }) {
+            return Err(SyncError::KeyRotated);
         }
     }
     let changed = repo.diff(&head, remote_head)?;
@@ -1234,6 +1251,62 @@ mod tests {
         assert!(matches!(
             integrate(&repo, &vault, &rb_commit),
             Err(SyncError::InvalidHeader(_))
+        ));
+        assert_eq!(repo.head().unwrap().as_deref(), Some(head.as_str()));
+    }
+
+    #[test]
+    fn integrate_signals_key_rotated_after_peer_rekey_without_touching_head() {
+        let dir = tempfile::tempdir().unwrap();
+        let pw1 = SecretString::from("password-one".to_string());
+        let pw2 = SecretString::from("password-two".to_string());
+        let mut peer_a =
+            Vault::create(dir.path(), &pw1, helix_vault::KdfParams::INSECURE_FAST).unwrap();
+        // Peer B holds the old data key from before rotation.
+        let peer_b = Vault::unlock(dir.path(), &pw1).unwrap();
+        let git = Git::new();
+        let repo = Repo {
+            git: &git,
+            dir: dir.path().to_path_buf(),
+        };
+        repo.git(&["init", "-q"]).unwrap();
+        repo.write_settings().unwrap();
+        repo.commit_all().unwrap();
+        let head = repo.head().unwrap().unwrap();
+
+        // Peer A rotates the data key and commits the new header.
+        peer_a
+            .rekey_password(&pw2, helix_vault::KdfParams::INSECURE_FAST)
+            .unwrap();
+        let rotated_header = std::fs::read(dir.path().join(HEADER_FILE)).unwrap();
+        // Restore local working tree header to epoch 1 so peer_b sees its own epoch 1.
+        let orig_header = repo.show(&head, HEADER_FILE).unwrap().unwrap();
+        std::fs::write(dir.path().join(HEADER_FILE), &orig_header).unwrap();
+
+        let rot_blob = repo
+            .git
+            .run_input(
+                dir.path(),
+                &["hash-object", "-w", "--stdin"],
+                &rotated_header,
+            )
+            .unwrap()
+            .text();
+        let tree_in = format!("100644 blob {rot_blob}\t{HEADER_FILE}\n");
+        let tree = repo
+            .git
+            .run_input(dir.path(), &["mktree"], tree_in.as_bytes())
+            .unwrap()
+            .text();
+        let rotated_commit = repo
+            .git
+            .run_input(dir.path(), &["commit-tree", &tree, "-p", &head], b"rekey\n")
+            .unwrap()
+            .text();
+
+        assert!(matches!(
+            integrate(&repo, &peer_b, &rotated_commit),
+            Err(SyncError::KeyRotated)
         ));
         assert_eq!(repo.head().unwrap().as_deref(), Some(head.as_str()));
     }

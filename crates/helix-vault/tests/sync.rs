@@ -49,7 +49,10 @@ fn an_old_vault_gets_its_id_once() {
     let dir = tempfile::tempdir().unwrap();
     Vault::create(dir.path(), &pw("a"), KDF).unwrap();
     let mut old = header(dir.path());
-    old.as_object_mut().unwrap().remove("vault_id");
+    let obj = old.as_object_mut().unwrap();
+    obj.remove("vault_id");
+    obj.remove("epoch");
+    obj.remove("mac");
     std::fs::write(
         dir.path().join("vault.json"),
         serde_json::to_vec_pretty(&old).unwrap(),

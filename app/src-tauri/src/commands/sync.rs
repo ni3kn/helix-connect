@@ -287,7 +287,7 @@ impl SyncService {
     }
 
     /// git with helix-app itself as askpass.
-    fn engine(&self) -> Arc<Engine> {
+    pub(crate) fn engine(&self) -> Arc<Engine> {
         self.engine
             .get_or_init(|| {
                 let mut git = Git::new();
@@ -396,11 +396,18 @@ fn run_sync(app: &AppHandle, cancel: &CancellationToken) -> ApiResult<SyncReport
         .ok_or_else(|| ApiError::new("sync_failed", "Sync is off"))?;
     let token = state.with_vault_quietly(|v| Ok(v.sync_token()?))?;
     let remote = Remote { url, token };
-    state
+    let report = state
         .sync
         .engine()
         .sync(&AppAccess(&state), &remote, cancel)
-        .map_err(sync_error)
+        .map_err(sync_error)?;
+    if let (Ok(active), Ok(epoch)) = (
+        state.vaults.active(),
+        state.with_vault_quietly(|v| Ok(v.header_epoch()?)),
+    ) {
+        let _ = state.vaults.check_and_advance_epoch(&active.id, epoch);
+    }
+    Ok(report)
 }
 
 /// Runs one background sync and reports its end to the scheduler, also when it panics:
@@ -654,6 +661,7 @@ async fn clone_as_vault(
     .map_err(|e| ApiError::new("internal", e.to_string()))?
     .map_err(sync_error)?;
     // `install` moved anything that was there aside, so the folder is this call's own.
+    entry.min_epoch = vault.header_epoch().unwrap_or(0);
     let registered = token
         .map_or(Ok(()), |t| {
             vault.save_sync_token(&t).map_err(ApiError::from)

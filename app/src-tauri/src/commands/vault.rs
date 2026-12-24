@@ -114,7 +114,9 @@ pub(crate) async fn create(
     .await
     .and_then(|built| built)
     .and_then(|vault| {
-        state.vaults.put(entry.clone())?;
+        let mut entry = entry.clone();
+        entry.min_epoch = vault.header_epoch().unwrap_or(1);
+        state.vaults.put(entry)?;
         Ok(vault)
     });
     let vault = match built {
@@ -162,7 +164,11 @@ pub async fn vault_unlock(state: State<'_, AppState>, password: String) -> ApiRe
     let password = SecretString::from(password);
     let _kdf = state.kdf_lock.lock().await;
     let entry = state.vaults.active()?;
-    let vault = blocking(move || Vault::unlock(&entry.dir, &password)).await??;
+    let dir = entry.dir.clone();
+    let vault = blocking(move || Vault::unlock(&dir, &password)).await??;
+    state
+        .vaults
+        .check_and_advance_epoch(&entry.id, vault.header_epoch()?)?;
     state.set_unlocked(&entry.id, vault)
 }
 
@@ -258,7 +264,8 @@ pub fn vault_problems(state: State<'_, AppState>) -> ApiResult<Vec<String>> {
 }
 
 /// Rotates the vault data key (`rekey_password`) and updates the master password.
-/// Older Git history snapshots remain encrypted under the previous key/password.
+/// Runs exclusively: cancels and waits for any in-flight sync and holds the vault out of
+/// `AppState` so no IPC write or vault switch can interleave with the rekey transaction.
 #[tauri::command]
 pub async fn vault_change_password(
     state: State<'_, AppState>,
@@ -271,22 +278,52 @@ pub async fn vault_change_password(
         return Err(ApiError::new("weak_password", "Use at least 8 characters"));
     }
     let _kdf = state.kdf_lock.lock().await;
+    let _switching = state.begin_switch()?;
     let active = state.vaults.active()?;
     let dir = active.dir.clone();
-    let rekeyed = blocking(move || -> helix_vault::Result<Vault> {
+    let min_epoch = active.min_epoch;
+    let prev_vault = state.take_vault();
+    let engine = state.sync.engine();
+
+    let result = blocking(move || -> ApiResult<(Vault, u64)> {
+        let _sync_guard = engine.lock_exclusive();
         let mut vault = Vault::unlock(&dir, &old_password)?;
+        let current_epoch = vault.header_epoch()?;
+        if current_epoch < min_epoch {
+            return Err(ApiError::new(
+                "vault_rollback",
+                format!(
+                    "Vault header epoch {current_epoch} is older than the last trusted epoch {min_epoch} on this device"
+                ),
+            ));
+        }
         vault.rekey_password(&new_password, KdfParams::DEFAULT)?;
-        Ok(vault)
+        let new_epoch = vault.header_epoch()?;
+        Ok((vault, new_epoch))
     })
-    .await??;
-    if state.is_unlocked() {
-        state.set_unlocked(&active.id, rekeyed)?;
+    .await
+    .and_then(|r| r);
+
+    match result {
+        Ok((rekeyed, new_epoch)) => {
+            state
+                .vaults
+                .check_and_advance_epoch(&active.id, new_epoch)?;
+            if prev_vault.is_some() {
+                state.set_vault(Some(rekeyed));
+            }
+            // The new vault.json was written outside the app's change hook: schedule sync.
+            (state.sync.change_hook())();
+            state.touch();
+            Ok(())
+        }
+        Err(e) => {
+            if let Some(prev) = prev_vault {
+                state.set_vault(Some(prev));
+            }
+            Err(e)
+        }
     }
-    // The new vault.json was written through a vault of its own, without the app's
-    // change hook: tell the sync scheduler here.
-    (state.sync.change_hook())();
-    state.touch();
-    Ok(())
 }
 
 /// Argon2 with 64 MiB takes a noticeable moment; keep it off the async workers.

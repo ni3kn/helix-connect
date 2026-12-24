@@ -145,6 +145,7 @@ pub fn sync_error(e: SyncError) -> ApiError {
         SyncError::Git(GitError::Rejected) | SyncError::Rejected => "sync_rejected",
         SyncError::Git(GitError::Cancelled) => "cancelled",
         SyncError::ForeignVault => "sync_foreign_vault",
+        SyncError::KeyRotated => "sync_key_rotated",
         SyncError::Locked => "vault_locked",
         SyncError::WrongPassword => "wrong_password",
         SyncError::Git(GitError::NoBranch | GitError::Failed(_))

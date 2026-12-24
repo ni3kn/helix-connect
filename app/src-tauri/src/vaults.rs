@@ -22,6 +22,9 @@ pub struct VaultEntry {
     /// The sync repository (`https://`); `None`: sync is off. The token is in the vault.
     #[serde(default)]
     pub sync_url: Option<String>,
+    /// Highest verified `vault.json` epoch seen on this device (anti-rollback checkpoint).
+    #[serde(default)]
+    pub min_epoch: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -107,6 +110,7 @@ impl Vaults {
                         name: "Default".into(),
                         dir: default_dir.to_path_buf(),
                         sync_url: legacy_sync_url,
+                        min_epoch: 0,
                     }],
                 };
                 match save(&path, &first) {
@@ -177,6 +181,7 @@ impl Vaults {
             if first {
                 let mut entry = r.active().clone();
                 entry.sync_url = None;
+                entry.min_epoch = 0;
                 if let Some(name) = name {
                     entry.name = r.check_name(name, Some(&entry.id))?;
                 }
@@ -189,6 +194,7 @@ impl Vaults {
                 id,
                 name,
                 sync_url: None,
+                min_epoch: 0,
             })
         })??;
         Ok((entry, first))
@@ -204,6 +210,31 @@ impl Vaults {
             }
             Ok(())
         })
+    }
+
+    /// Rejects a header epoch older than the last trusted epoch for `id`, and advances
+    /// the stored checkpoint when `epoch` is newer.
+    pub fn check_and_advance_epoch(&self, id: &str, epoch: u64) -> ApiResult<()> {
+        let min_epoch = self.read(|r| r.get(id).map(|e| e.min_epoch))??;
+        if epoch < min_epoch {
+            return Err(ApiError::new(
+                "vault_rollback",
+                format!(
+                    "Vault header epoch {epoch} is older than the last trusted epoch {min_epoch} on this device"
+                ),
+            ));
+        }
+        if epoch > min_epoch {
+            self.update(|r| {
+                if let Some(entry) = r.vaults.iter_mut().find(|v| v.id == id)
+                    && epoch > entry.min_epoch
+                {
+                    entry.min_epoch = epoch;
+                }
+                Ok(())
+            })?;
+        }
+        Ok(())
     }
 }
 
@@ -363,7 +394,20 @@ mod tests {
             name: id.into(),
             dir: id.into(),
             sync_url: None,
+            min_epoch: 0,
         }
+    }
+
+    #[test]
+    fn epoch_checkpoint_advances_and_blocks_rollback() {
+        let dir = tempfile::tempdir().unwrap();
+        let (vaults, _) = load(dir.path(), None);
+        let id = vaults.active().unwrap().id;
+        vaults.check_and_advance_epoch(&id, 2).unwrap();
+        assert_eq!(vaults.active().unwrap().min_epoch, 2);
+        vaults.check_and_advance_epoch(&id, 2).unwrap();
+        let err = vaults.check_and_advance_epoch(&id, 1).unwrap_err();
+        assert_eq!(err.code, "vault_rollback");
     }
 
     #[test]

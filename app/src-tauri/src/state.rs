@@ -247,6 +247,14 @@ impl AppState {
         }
     }
 
+    /// Temporarily takes the unlocked vault out of `AppState` and cancels any running
+    /// sync, so an exclusive operation (like rekey) cannot race with IPC writes or sync.
+    pub fn take_vault(&self) -> Option<Vault> {
+        self.touch();
+        self.sync.vault_changed(false);
+        lock(&self.vault).take()
+    }
+
     pub fn set_vault(&self, mut vault: Option<Vault>) {
         self.touch();
         let unlocked = vault.is_some();

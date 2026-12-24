@@ -2381,7 +2381,7 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
 name = "helix-app"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "arboard",
  "async-trait",
@@ -2417,7 +2417,7 @@ dependencies = [
 
 [[package]]
 name = "helix-core"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -2427,7 +2427,7 @@ dependencies = [
 
 [[package]]
 name = "helix-env"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "helix-shell",
  "serde",
@@ -2438,7 +2438,7 @@ dependencies = [
 
 [[package]]
 name = "helix-fs"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "async-trait",
  "dirs 6.0.0",
@@ -2452,7 +2452,7 @@ dependencies = [
 
 [[package]]
 name = "helix-pty"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "helix-core",
  "portable-pty",
@@ -2461,7 +2461,7 @@ dependencies = [
 
 [[package]]
 name = "helix-rdp"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "arboard",
  "base64 0.22.1",
@@ -2493,7 +2493,7 @@ dependencies = [
 
 [[package]]
 name = "helix-scripts"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "base64 0.22.1",
  "helix-core",
@@ -2512,7 +2512,7 @@ dependencies = [
 
 [[package]]
 name = "helix-sftp"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "async-trait",
  "helix-fs",
@@ -2524,7 +2524,7 @@ dependencies = [
 
 [[package]]
 name = "helix-shell"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "async-trait",
  "helix-pty",
@@ -2536,7 +2536,7 @@ dependencies = [
 
 [[package]]
 name = "helix-shellfs"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "async-trait",
  "helix-env",
@@ -2549,7 +2549,7 @@ dependencies = [
 
 [[package]]
 name = "helix-ssh"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "async-trait",
  "helix-shell",
@@ -2566,7 +2566,7 @@ dependencies = [
 
 [[package]]
 name = "helix-sync"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "helix-core",
  "helix-shell",
@@ -2582,7 +2582,7 @@ dependencies = [
 
 [[package]]
 name = "helix-vault"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "argon2 0.5.3",
  "base64 0.22.1",
