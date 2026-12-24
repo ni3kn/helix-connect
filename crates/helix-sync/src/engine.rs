@@ -61,7 +61,7 @@ pub enum SyncError {
     #[error("The remote vault header failed authentication or rollback checks: {0}")]
     InvalidHeader(String),
     #[error(
-        "The vault encryption key was rotated on another device. Lock and unlock with the new master password to continue syncing."
+        "The vault encryption key was rotated on another device. Clone the vault again with the new master password to continue syncing."
     )]
     KeyRotated,
     #[error("{0}")]

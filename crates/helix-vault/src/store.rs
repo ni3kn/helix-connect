@@ -466,13 +466,14 @@ impl Vault {
             Ok(())
         })();
         if let Err(e) = commit {
-            let _ = recover_rekey(&self.root);
+            recover_rekey(&self.root)?;
             return Err(e);
         }
 
         journal.committed = true;
-        let _ = atomic_write(&journal_path, &serde_json::to_vec(&journal)?);
+        atomic_write(&journal_path, &serde_json::to_vec(&journal)?)?;
         let _ = fs::remove_file(&journal_path);
+        sync_dir(Some(&self.root))?;
         let _ = fs::remove_dir_all(&staging);
         sync_dir(Some(&self.root))?;
 
@@ -1138,48 +1139,87 @@ fn build_header(
     Ok(header)
 }
 
+/// Maximum accepted `.rekey-journal.json` size.
+const MAX_JOURNAL_BYTES: u64 = 1024 * 1024;
+
+fn valid_staging_name(name: &str) -> bool {
+    let Some(hex) = name.strip_prefix(".rekey-") else {
+        return false;
+    };
+    hex.len() == 16 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn valid_journal_entry(rel: &str) -> bool {
+    matches!(
+        VaultPath::parse(rel),
+        VaultPath::Item { .. }
+            | VaultPath::ConflictCopy { .. }
+            | VaultPath::KnownHosts
+            | VaultPath::RdpCerts
+            | VaultPath::SyncToken
+    )
+}
+
 /// Completes or rolls back an interrupted `rekey_password` transaction left on disk.
+/// Fail-closed: validates the staging directory and every listed backup file before
+/// writing or deleting anything, leaving backups intact on any validation error.
 fn recover_rekey(root: &Path) -> Result<()> {
+    use std::io::Read;
     let journal_path = root.join(REKEY_JOURNAL_FILE);
-    let bytes = match fs::read(&journal_path) {
-        Ok(b) => b,
+    let file = match fs::File::open(&journal_path) {
+        Ok(f) => f,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(e.into()),
     };
+    let mut bytes = Vec::new();
+    file.take(MAX_JOURNAL_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_JOURNAL_BYTES {
+        return Err(VaultError::Corrupt(
+            "rekey journal exceeds size limit".into(),
+        ));
+    }
     let journal: RekeyJournal = serde_json::from_slice(&bytes)?;
-    if !journal.staging.starts_with(".rekey-")
-        || journal.staging.contains('/')
-        || journal.staging.contains('\\')
-        || journal.staging.contains("..")
-    {
+    if !valid_staging_name(&journal.staging) {
         return Err(VaultError::Corrupt(
             "invalid rekey journal staging path".into(),
         ));
     }
     let staging = root.join(&journal.staging);
     let source = staging.join(if journal.committed { "new" } else { "old" });
-    if source.is_dir() {
-        for rel in journal
-            .files
-            .iter()
-            .map(String::as_str)
-            .chain(std::iter::once(HEADER_FILE))
-        {
-            if rel.starts_with('/') || rel.contains('\\') || rel.contains("..") {
-                return Err(VaultError::Corrupt("invalid rekey journal entry".into()));
-            }
-            let src = source.join(rel);
-            if src.is_file() {
-                let dst = root.join(rel);
-                if let Some(parent) = dst.parent() {
-                    create_private_dir_all(parent)?;
-                }
-                let data = fs::read(&src)?;
-                atomic_write(&dst, &data)?;
-            }
+    if !source.is_dir() {
+        return Err(VaultError::Corrupt(
+            "rekey backup directory is missing".into(),
+        ));
+    }
+    // Validate every path and verify every required backup file exists before mutating live files.
+    for rel in &journal.files {
+        if !valid_journal_entry(rel) {
+            return Err(VaultError::Corrupt("invalid rekey journal entry".into()));
+        }
+        if !source.join(rel).is_file() {
+            return Err(VaultError::Corrupt(format!(
+                "missing rekey backup file: {rel}"
+            )));
         }
     }
-    let _ = fs::remove_file(&journal_path);
+    if !source.join(HEADER_FILE).is_file() {
+        return Err(VaultError::Corrupt("missing rekey backup header".into()));
+    }
+    for rel in journal
+        .files
+        .iter()
+        .map(String::as_str)
+        .chain(std::iter::once(HEADER_FILE))
+    {
+        let dst = root.join(rel);
+        if let Some(parent) = dst.parent() {
+            create_private_dir_all(parent)?;
+        }
+        let data = fs::read(source.join(rel))?;
+        atomic_write(&dst, &data)?;
+    }
+    fs::remove_file(&journal_path)?;
+    sync_dir(Some(root))?;
     let _ = fs::remove_dir_all(&staging);
     sync_dir(Some(root))?;
     Ok(())
@@ -1427,14 +1467,15 @@ mod security_tests {
 
         // Simulate a crash mid-commit (committed: false): live node overwritten with garbage
         // (different key), while old backup + journal exist.
-        let staging = dir.path().join(".rekey-crash01");
+        let staging_name = ".rekey-0123456789abcdef";
+        let staging = dir.path().join(staging_name);
         create_private_dir_all(&staging.join("old/nodes")).unwrap();
         create_private_dir_all(&staging.join("new/nodes")).unwrap();
         fs::write(staging.join("old").join(&node_rel), &old_node).unwrap();
         fs::write(staging.join("old").join(HEADER_FILE), &old_header).unwrap();
         fs::write(dir.path().join(&node_rel), b"corrupted-by-partial-rekey").unwrap();
         let journal = RekeyJournal {
-            staging: ".rekey-crash01".into(),
+            staging: staging_name.into(),
             files: vec![node_rel.clone()],
             committed: false,
         };
@@ -1450,5 +1491,73 @@ mod security_tests {
         assert_eq!(recovered.load_nodes().unwrap()[0].name, "alpha");
         assert!(!dir.path().join(REKEY_JOURNAL_FILE).exists());
         assert!(!staging.exists());
+
+        // Simulate a crash after commit (committed: true): new backup must be re-applied cleanly.
+        let pw2 = SecretString::from("new-password".to_string());
+        let mut v2 = Vault::unlock(dir.path(), &pw1).unwrap();
+        v2.rekey_password(&pw2, KdfParams::INSECURE_FAST).unwrap();
+        let new_node = fs::read(dir.path().join(&node_rel)).unwrap();
+        let new_header = fs::read(dir.path().join(HEADER_FILE)).unwrap();
+        let staging2 = dir.path().join(".rekey-fedcba9876543210");
+        create_private_dir_all(&staging2.join("new/nodes")).unwrap();
+        fs::write(staging2.join("new").join(&node_rel), &new_node).unwrap();
+        fs::write(staging2.join("new").join(HEADER_FILE), &new_header).unwrap();
+        fs::write(dir.path().join(&node_rel), b"torn-after-commit").unwrap();
+        let journal2 = RekeyJournal {
+            staging: ".rekey-fedcba9876543210".into(),
+            files: vec![node_rel.clone()],
+            committed: true,
+        };
+        fs::write(
+            dir.path().join(REKEY_JOURNAL_FILE),
+            serde_json::to_vec(&journal2).unwrap(),
+        )
+        .unwrap();
+        let recovered2 = Vault::unlock(dir.path(), &pw2).unwrap();
+        assert_eq!(recovered2.load_nodes().unwrap()[0].name, "alpha");
+        assert!(!dir.path().join(REKEY_JOURNAL_FILE).exists());
+        assert!(!staging2.exists());
+    }
+
+    #[test]
+    fn recover_rekey_fails_closed_on_missing_backup_or_invalid_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let pw1 = SecretString::from("old-password".to_string());
+        let _vault = Vault::create(dir.path(), &pw1, KdfParams::INSECURE_FAST).unwrap();
+
+        // Missing backup file -> must fail closed and keep journal intact.
+        let staging = dir.path().join(".rekey-0011223344556677");
+        create_private_dir_all(&staging.join("old")).unwrap();
+        let journal = RekeyJournal {
+            staging: ".rekey-0011223344556677".into(),
+            files: vec![KNOWN_HOSTS_FILE.into()],
+            committed: false,
+        };
+        fs::write(
+            dir.path().join(REKEY_JOURNAL_FILE),
+            serde_json::to_vec(&journal).unwrap(),
+        )
+        .unwrap();
+        assert!(matches!(
+            Vault::unlock(dir.path(), &pw1).err(),
+            Some(VaultError::Corrupt(_))
+        ));
+        assert!(dir.path().join(REKEY_JOURNAL_FILE).exists());
+
+        // Non-VaultPath entry -> must also fail closed.
+        let bad_journal = RekeyJournal {
+            staging: ".rekey-0011223344556677".into(),
+            files: vec!["arbitrary.txt".into()],
+            committed: false,
+        };
+        fs::write(
+            dir.path().join(REKEY_JOURNAL_FILE),
+            serde_json::to_vec(&bad_journal).unwrap(),
+        )
+        .unwrap();
+        assert!(matches!(
+            Vault::unlock(dir.path(), &pw1).err(),
+            Some(VaultError::Corrupt(_))
+        ));
     }
 }

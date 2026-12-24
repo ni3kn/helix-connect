@@ -282,6 +282,7 @@ pub async fn vault_change_password(
     let active = state.vaults.active()?;
     let dir = active.dir.clone();
     let min_epoch = active.min_epoch;
+    let lock_gen = state.lock_generation();
     let prev_vault = state.take_vault();
     let engine = state.sync.engine();
 
@@ -309,7 +310,7 @@ pub async fn vault_change_password(
             state
                 .vaults
                 .check_and_advance_epoch(&active.id, new_epoch)?;
-            if prev_vault.is_some() {
+            if prev_vault.is_some() && state.lock_generation() == lock_gen {
                 state.set_vault(Some(rekeyed));
             }
             // The new vault.json was written outside the app's change hook: schedule sync.
@@ -318,7 +319,12 @@ pub async fn vault_change_password(
             Ok(())
         }
         Err(e) => {
-            if let Some(prev) = prev_vault {
+            // Only restore the previous in-memory key when disk was never mutated and
+            // no explicit lock happened meanwhile.
+            if matches!(e.code, "wrong_password" | "vault_rollback")
+                && state.lock_generation() == lock_gen
+                && let Some(prev) = prev_vault
+            {
                 state.set_vault(Some(prev));
             }
             Err(e)

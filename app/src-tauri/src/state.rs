@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -58,6 +59,9 @@ pub struct AppState {
     pub sync: SyncService,
     /// Whether the vault is unlocked; a reconnecting forward waits on it.
     unlocked: tokio::sync::watch::Sender<bool>,
+    /// Monotonic counter incremented on explicit locks so a concurrent rekey never
+    /// overrides a lock requested while it was running.
+    lock_gen: AtomicU64,
     /// Host keys servers presented and the user was asked about, as (host, port, key
     /// line), each with how many prompts showed it. Only these can be trusted, so the
     /// webview cannot trust arbitrary keys.
@@ -101,6 +105,7 @@ impl AppState {
             runs: Runs::default(),
             sync: SyncService::default(),
             unlocked: tokio::sync::watch::Sender::new(false),
+            lock_gen: AtomicU64::new(0),
             presented_keys: Mutex::new(HashMap::new()),
         }
     }
@@ -247,11 +252,17 @@ impl AppState {
         }
     }
 
+    /// Current lock generation; incremented every time `set_vault(None)` locks the vault.
+    pub fn lock_generation(&self) -> u64 {
+        self.lock_gen.load(Ordering::SeqCst)
+    }
+
     /// Temporarily takes the unlocked vault out of `AppState` and cancels any running
     /// sync, so an exclusive operation (like rekey) cannot race with IPC writes or sync.
     pub fn take_vault(&self) -> Option<Vault> {
         self.touch();
         self.sync.vault_changed(false);
+        self.unlocked.send_replace(false);
         lock(&self.vault).take()
     }
 
@@ -261,6 +272,7 @@ impl AppState {
         if let Some(vault) = &mut vault {
             vault.set_change_hook(self.sync.change_hook());
         } else {
+            self.lock_gen.fetch_add(1, Ordering::SeqCst);
             // Before taking the vault lock: a running fetch or push is killed, a merge
             // in progress is waited for.
             self.sync.vault_changed(false);
