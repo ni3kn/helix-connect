@@ -2093,7 +2093,6 @@ version = "1.4.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "337d46834ee672ab3e48caca2cb0c78cc174fb12b3a68d0d88f99a0519a5e36e"
 dependencies = [
- "generic-array 0.14.7",
  "rustversion",
  "typenum",
 ]
@@ -2382,7 +2381,7 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
 name = "helix-app"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "arboard",
  "async-trait",
@@ -2418,7 +2417,7 @@ dependencies = [
 
 [[package]]
 name = "helix-core"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -2428,7 +2427,7 @@ dependencies = [
 
 [[package]]
 name = "helix-env"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "helix-shell",
  "serde",
@@ -2439,7 +2438,7 @@ dependencies = [
 
 [[package]]
 name = "helix-fs"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "async-trait",
  "dirs 6.0.0",
@@ -2453,7 +2452,7 @@ dependencies = [
 
 [[package]]
 name = "helix-pty"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "helix-core",
  "portable-pty",
@@ -2462,7 +2461,7 @@ dependencies = [
 
 [[package]]
 name = "helix-rdp"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "arboard",
  "base64 0.22.1",
@@ -2494,7 +2493,7 @@ dependencies = [
 
 [[package]]
 name = "helix-scripts"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "base64 0.22.1",
  "helix-core",
@@ -2513,7 +2512,7 @@ dependencies = [
 
 [[package]]
 name = "helix-sftp"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "async-trait",
  "helix-fs",
@@ -2525,7 +2524,7 @@ dependencies = [
 
 [[package]]
 name = "helix-shell"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "async-trait",
  "helix-pty",
@@ -2537,7 +2536,7 @@ dependencies = [
 
 [[package]]
 name = "helix-shellfs"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "async-trait",
  "helix-env",
@@ -2550,7 +2549,7 @@ dependencies = [
 
 [[package]]
 name = "helix-ssh"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "async-trait",
  "helix-shell",
@@ -2567,7 +2566,7 @@ dependencies = [
 
 [[package]]
 name = "helix-sync"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "helix-core",
  "helix-shell",
@@ -2583,7 +2582,7 @@ dependencies = [
 
 [[package]]
 name = "helix-vault"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "argon2 0.5.3",
  "base64 0.22.1",
@@ -2777,7 +2776,7 @@ dependencies = [
  "js-sys",
  "log",
  "wasm-bindgen",
- "windows-core 0.62.2",
+ "windows-core 0.58.0",
 ]
 
 [[package]]
@@ -5223,9 +5222,9 @@ dependencies = [
 
 [[package]]
 name = "russh"
-version = "0.65.0"
+version = "0.65.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3bb77a4b259312b2abbc541bca1c13cb4e9b61c560a7fd894068c3b92e0c9dc3"
+checksum = "94be3d86c71b9ed220a675c405e35c7a02565a009bf8da2e9cc13a700320a5c5"
 dependencies = [
  "aes",
  "bitflags 2.13.2",
@@ -6636,7 +6635,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.3",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",

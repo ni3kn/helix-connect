@@ -5,14 +5,29 @@
 
 use std::io::Write;
 
-use helix_sync::git::{ASKPASS_ENV, TOKEN_ENV};
+use helix_sync::git::{ASKPASS_ENV, ORIGIN_ENV, TOKEN_ENV, url_origin};
 
 /// The answer to one of git's prompts (`Username for 'https://host': `,
-/// `Password for 'https://oauth2@host': `); `None` for anything else.
-pub fn answer(prompt: &str, token: Option<String>) -> Option<String> {
+/// `Password for 'https://oauth2@host': `); `None` for anything else or when the
+/// prompt's origin does not match `expected_origin`.
+pub fn answer(
+    prompt: &str,
+    token: Option<String>,
+    expected_origin: Option<&str>,
+) -> Option<String> {
+    let prompt_origin = prompt.split('\'').nth(1).and_then(url_origin);
     if prompt.starts_with("Username") {
+        if let Some(expected) = expected_origin
+            && prompt_origin.as_deref() != Some(expected)
+        {
+            return None;
+        }
         Some("oauth2".to_string())
     } else if prompt.starts_with("Password") {
+        let expected = expected_origin?;
+        if prompt_origin.as_deref() != Some(expected) {
+            return None;
+        }
         token
     } else {
         None
@@ -29,7 +44,8 @@ pub fn main() -> Option<i32> {
         .nth(1)
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let Some(text) = answer(&prompt, std::env::var(TOKEN_ENV).ok()) else {
+    let expected = std::env::var(ORIGIN_ENV).ok();
+    let Some(text) = answer(&prompt, std::env::var(TOKEN_ENV).ok(), expected.as_deref()) else {
         return Some(1);
     };
     let mut out = std::io::stdout().lock();
@@ -47,21 +63,60 @@ mod tests {
     #[test]
     fn answers_only_the_two_prompts() {
         let token = || Some("tok".to_string());
+        let origin = Some("https://git.example.com");
         assert_eq!(
-            answer("Username for 'https://git.example.com': ", token()).as_deref(),
+            answer("Username for 'https://git.example.com': ", token(), origin).as_deref(),
             Some("oauth2")
         );
         assert_eq!(
-            answer("Password for 'https://oauth2@git.example.com': ", token()).as_deref(),
+            answer(
+                "Password for 'https://oauth2@git.example.com': ",
+                token(),
+                origin
+            )
+            .as_deref(),
             Some("tok")
         );
         // A host named after the other prompt does not confuse it.
         assert_eq!(
-            answer("Username for 'https://Password.example.com': ", token()).as_deref(),
+            answer(
+                "Username for 'https://Password.example.com': ",
+                token(),
+                Some("https://password.example.com")
+            )
+            .as_deref(),
             Some("oauth2")
         );
-        assert_eq!(answer("Password for 'https://h': ", None), None);
-        assert_eq!(answer("Are you sure (yes/no)? ", token()), None);
-        assert_eq!(answer("", token()), None);
+        // Mismatched or missing expected origin never receives the token.
+        assert_eq!(
+            answer(
+                "Password for 'https://oauth2@evil.example.com': ",
+                token(),
+                origin
+            ),
+            None
+        );
+        assert_eq!(
+            answer(
+                "Password for 'https://oauth2@git.example.com:8443': ",
+                token(),
+                origin
+            ),
+            None
+        );
+        assert_eq!(
+            answer(
+                "Password for 'https://oauth2@git.example.com': ",
+                token(),
+                None
+            ),
+            None
+        );
+        assert_eq!(
+            answer("Password for 'https://h': ", None, Some("https://h")),
+            None
+        );
+        assert_eq!(answer("Are you sure (yes/no)? ", token(), origin), None);
+        assert_eq!(answer("", token(), origin), None);
     }
 }

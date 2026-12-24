@@ -99,6 +99,13 @@ pub trait FileSystem: Send + Sync {
     fn same_device(&self, _a: &FsPath, _b: &FsPath) -> bool {
         true
     }
+    /// True only for the local disk backend.
+    fn is_local(&self) -> bool {
+        false
+    }
+    /// Tags a file downloaded from a remote host (e.g. Windows Mark-of-the-Web
+    /// `Zone.Identifier`). Best-effort no-op on non-local or unsupported filesystems.
+    async fn mark_remote_download(&self, _path: &FsPath) {}
 }
 
 /// A name the user typed for a new folder or a rename: one segment, not `.` or `..`.

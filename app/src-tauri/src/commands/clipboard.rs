@@ -2,11 +2,15 @@
 //! `navigator.clipboard.readText()` asks for permission (measured: the promise waits on a
 //! prompt), so Paste reads the text here, without a prompt.
 
+use tauri::State;
+
 use crate::error::{ApiError, ApiResult};
+use crate::state::AppState;
 
 /// The clipboard's text; empty when it holds none (an image, files, nothing).
 #[tauri::command(async)]
-pub fn clipboard_read_text() -> ApiResult<String> {
+pub fn clipboard_read_text(state: State<'_, AppState>) -> ApiResult<String> {
+    state.require_unlocked()?;
     let mut clipboard = arboard::Clipboard::new().map_err(failed)?;
     text_or_empty(clipboard.get_text())
 }

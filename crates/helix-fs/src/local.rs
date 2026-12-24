@@ -362,6 +362,34 @@ impl FileSystem for LocalFs {
             true
         }
     }
+
+    fn is_local(&self) -> bool {
+        true
+    }
+
+    async fn mark_remote_download(&self, path: &FsPath) {
+        #[cfg(windows)]
+        {
+            let Ok(native) = Self::native(path) else {
+                return;
+            };
+            let _ = tokio::task::spawn_blocking(move || write_zone_identifier(&native)).await;
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = path;
+        }
+    }
+}
+
+/// Writes a Windows Mark-of-the-Web NTFS Alternate Data Stream (`ZoneId=3`, Internet
+/// zone) so Windows and Office treat remote downloads as untrusted. Best-effort: fails
+/// harmlessly on filesystems without ADS (FAT32/exFAT).
+#[cfg(windows)]
+fn write_zone_identifier(path: &Path) -> std::io::Result<()> {
+    let mut ads = path.as_os_str().to_os_string();
+    ads.push(":Zone.Identifier");
+    std::fs::write(ads, b"[ZoneTransfer]\r\nZoneId=3\r\n")
 }
 
 #[cfg(test)]
@@ -546,5 +574,19 @@ mod tests {
             LocalFs.realpath(&at(&dir, "missing")).await,
             Err(FsError::NotFound(_))
         ));
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn mark_remote_download_writes_zone_identifier() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("payload.txt");
+        std::fs::write(&file, b"hello").unwrap();
+        let fs_path = LocalFs::from_native(&file).unwrap();
+        LocalFs.mark_remote_download(&fs_path).await;
+        let mut ads = file.as_os_str().to_os_string();
+        ads.push(":Zone.Identifier");
+        let content = std::fs::read_to_string(ads).unwrap();
+        assert!(content.contains("ZoneId=3"));
     }
 }

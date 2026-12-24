@@ -30,6 +30,9 @@ pub struct AppState {
     /// Held while a vault is created or cloned: on a first start both use the same
     /// folder, and one's cleanup must not delete the other's vault.
     pub adding: tokio::sync::Mutex<()>,
+    /// Serializes Argon2id key derivations (unlock/create/change_password) so concurrent
+    /// IPC calls cannot exhaust memory.
+    pub kdf_lock: tokio::sync::Mutex<()>,
     settings_path: PathBuf,
     settings: Mutex<Settings>,
     vault: Mutex<Option<Vault>>,
@@ -82,6 +85,7 @@ impl AppState {
             vaults,
             switching: Mutex::new(false),
             adding: tokio::sync::Mutex::new(()),
+            kdf_lock: tokio::sync::Mutex::new(()),
             settings: Mutex::new(settings),
             settings_path,
             vault: Mutex::new(None),

@@ -11,20 +11,22 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_util::sync::CancellationToken;
 
 /// The oldest Git that sync supports.
-pub const MIN_VERSION: (u32, u32) = (2, 30);
+pub const MIN_VERSION: (u32, u32) = (2, 39);
 /// A fetch, push or ls-remote that takes longer is killed (with what it started).
 pub const NETWORK_TIMEOUT: Duration = Duration::from_secs(60);
 /// Set to `1` for the askpass process: helix-app then answers the prompt and exits.
 pub const ASKPASS_ENV: &str = "HELIX_ASKPASS";
 /// The token, for the askpass process only.
 pub const TOKEN_ENV: &str = "HELIX_GIT_TOKEN";
+/// Expected `https://host[:port]` origin for the askpass process.
+pub const ORIGIN_ENV: &str = "HELIX_GIT_ORIGIN";
 /// Longest stderr kept in an error message.
 const MAX_MESSAGE: usize = 600;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum GitError {
     /// `git` is not installed or older than `MIN_VERSION`.
-    #[error("Sync needs Git 2.30 or newer. Install Git and restart Helix.")]
+    #[error("Sync needs Git 2.39 or newer. Install Git and restart Helix.")]
     Missing,
     /// HTTP 401/403: the token is wrong, expired or lacks rights.
     #[error("The repository refused the token. Check it under Change token.")]
@@ -160,6 +162,7 @@ impl Git {
             format!("core.hooksPath={}", hooks.display()),
             "protocol.allow=never".to_string(),
             "protocol.https.allow=always".to_string(),
+            "http.sslVerify=true".to_string(),
             "user.name=Helix".to_string(),
             "user.email=helix@local".to_string(),
             "init.defaultBranch=main".to_string(),
@@ -235,6 +238,15 @@ impl Git {
 
         let mut env: Vec<(String, String)> = vec![
             ("GIT_TERMINAL_PROMPT".into(), "0".into()),
+            // Isolate from user/system git config and inherited TLS/command overrides.
+            ("GIT_CONFIG_NOSYSTEM".into(), "1".into()),
+            ("GIT_CONFIG_GLOBAL".into(), null_device().into()),
+            ("GIT_CONFIG_COUNT".into(), "0".into()),
+            ("GIT_CONFIG_PARAMETERS".into(), String::new()),
+            ("GIT_SSL_NO_VERIFY".into(), "false".into()),
+            ("GIT_SSH_COMMAND".into(), String::new()),
+            ("GIT_PROXY_COMMAND".into(), String::new()),
+            ("GIT_EXTERNAL_DIFF".into(), String::new()),
             // English messages: errors are classified by their text.
             ("LC_ALL".into(), "C".into()),
             ("LANGUAGE".into(), "C".into()),
@@ -244,6 +256,9 @@ impl Git {
             if let Some(askpass) = &self.askpass {
                 env.push(("GIT_ASKPASS".into(), askpass.display().to_string()));
                 env.push((ASKPASS_ENV.into(), "1".into()));
+            }
+            if let Some(origin) = args.iter().find_map(|a| url_origin(a)) {
+                env.push((ORIGIN_ENV.into(), origin));
             }
             if let Some(token) = token {
                 env.push((TOKEN_ENV.into(), token.expose_secret().to_string()));
@@ -336,6 +351,31 @@ fn checked(out: GitOutput) -> Result<GitOutput> {
 
 fn absolute(dir: &Path) -> PathBuf {
     std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf())
+}
+
+fn null_device() -> &'static str {
+    if cfg!(windows) { "NUL" } else { "/dev/null" }
+}
+
+/// Normalized `https://host[:port]` origin from an `https://` URL (stripping any
+/// userinfo, path, query or fragment); `None` for non-HTTPS or malformed URLs.
+pub fn url_origin(url: &str) -> Option<String> {
+    if url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return None;
+    }
+    let rest = url
+        .get(..8)
+        .filter(|s| s.eq_ignore_ascii_case("https://"))
+        .map(|_| &url[8..])?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let host_port = match authority.rfind('@') {
+        Some(at) => &authority[at + 1..],
+        None => authority,
+    };
+    if host_port.is_empty() || host_port.starts_with(':') {
+        return None;
+    }
+    Some(format!("https://{}", host_port.to_ascii_lowercase()))
 }
 
 /// `git version 2.45.1.windows.1` → (2, 45, 1).
@@ -567,6 +607,7 @@ mod tests {
             "core.autocrlf=false",
             "protocol.allow=never",
             "protocol.https.allow=always",
+            "http.sslVerify=true",
             "user.name=Helix",
             "user.email=helix@local",
             "init.defaultBranch=main",
@@ -593,5 +634,20 @@ mod tests {
     fn a_missing_git_is_git_missing() {
         let git = Git::new().program("helix-no-such-git");
         assert_eq!(git.version(), Err(GitError::Missing));
+    }
+
+    #[test]
+    fn url_origin_normalizes_https_and_rejects_others() {
+        assert_eq!(
+            url_origin("https://Git.Example.com/team/vault.git").as_deref(),
+            Some("https://git.example.com")
+        );
+        assert_eq!(
+            url_origin("https://oauth2@127.0.0.1:8443/v.git?x=1").as_deref(),
+            Some("https://127.0.0.1:8443")
+        );
+        assert_eq!(url_origin("http://git.example.com/v.git"), None);
+        assert_eq!(url_origin("https://"), None);
+        assert_eq!(url_origin("https://:443/v.git"), None);
     }
 }

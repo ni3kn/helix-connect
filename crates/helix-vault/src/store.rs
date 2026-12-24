@@ -254,8 +254,9 @@ impl Vault {
         if Self::exists(root) {
             return Err(VaultError::AlreadyExists);
         }
-        fs::create_dir_all(root.join(NODES_DIR))?;
-        fs::create_dir_all(root.join(SECRETS_DIR))?;
+        create_private_dir_all(root)?;
+        create_private_dir_all(&root.join(NODES_DIR))?;
+        create_private_dir_all(&root.join(SECRETS_DIR))?;
         let vault = Self {
             root: root.to_path_buf(),
             data_key: crypto::random_key(),
@@ -266,7 +267,8 @@ impl Vault {
     }
 
     pub fn unlock(root: &Path, password: &SecretString) -> Result<Self> {
-        let header: Header = serde_json::from_slice(&fs::read(root.join(HEADER_FILE))?)?;
+        let header_bytes = read_bounded(&root.join(HEADER_FILE), MAX_HEADER_BYTES)?;
+        let header: Header = serde_json::from_slice(&header_bytes)?;
         if header.version != FORMAT_VERSION {
             return Err(VaultError::Corrupt(format!(
                 "unsupported vault version {}",
@@ -276,6 +278,9 @@ impl Vault {
         let salt = B64
             .decode(&header.salt)
             .map_err(|_| VaultError::Corrupt("salt".into()))?;
+        if salt.len() != SALT_LEN {
+            return Err(VaultError::Corrupt("salt length".into()));
+        }
         let wrapped = B64
             .decode(&header.wrapped_key)
             .map_err(|_| VaultError::Corrupt("wrapped key".into()))?;
@@ -719,7 +724,7 @@ impl Vault {
         let sealed = crypto::seal(&self.data_key, format!("{kind}:{id}").as_bytes(), &plain);
         // Git keeps no empty folders: after a clone or a sync that removed the last item
         // the folder may be gone.
-        fs::create_dir_all(self.root.join(dir))?;
+        create_private_dir_all(&self.root.join(dir))?;
         atomic_write(&self.item_path(dir, id), &sealed)?;
         self.changed();
         Ok(())
@@ -854,13 +859,51 @@ fn new_vault_id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
+/// Maximum accepted `vault.json` size (prevents OOM from a tampered header).
+const MAX_HEADER_BYTES: u64 = 16 * 1024;
+
+fn read_bounded(path: &Path, max_bytes: u64) -> Result<Vec<u8>> {
+    use std::io::Read;
+    let file = fs::File::open(path)?;
+    let mut buf = Vec::new();
+    file.take(max_bytes + 1).read_to_end(&mut buf)?;
+    if buf.len() as u64 > max_bytes {
+        return Err(VaultError::Corrupt(
+            "vault header exceeds size limit".into(),
+        ));
+    }
+    Ok(buf)
+}
+
+fn create_private_dir_all(dir: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)
+    }
+    #[cfg(not(unix))]
+    {
+        fs::create_dir_all(dir)
+    }
+}
+
 /// Writes `bytes` to a fresh temp file next to `path`, flushes it to disk, then renames
 /// it over `path`, so a crash leaves either the old or the new file, never a torn one.
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
     use std::io::Write;
     let tmp = path.with_extension(format!("{}.tmp", hex_id()));
     let written = (|| -> std::io::Result<()> {
-        let mut file = fs::File::create(&tmp)?;
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut file = opts.open(&tmp)?;
         file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
@@ -900,4 +943,20 @@ fn now_unix() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod security_tests {
+    use super::*;
+
+    #[test]
+    fn unlock_rejects_oversized_header() {
+        let dir = tempfile::tempdir().unwrap();
+        let huge = vec![b' '; (MAX_HEADER_BYTES + 64) as usize];
+        fs::write(dir.path().join(HEADER_FILE), huge).unwrap();
+        let err = Vault::unlock(dir.path(), &SecretString::from("password".to_string()))
+            .err()
+            .expect("oversized header must fail");
+        assert!(matches!(err, VaultError::Corrupt(_)));
+    }
 }

@@ -150,6 +150,7 @@ pub fn sync_error(e: SyncError) -> ApiError {
         SyncError::Git(GitError::NoBranch | GitError::Failed(_))
         | SyncError::NoVault
         | SyncError::MissingFolder(_)
+        | SyncError::UnsafeRemote(_)
         | SyncError::Vault(_)
         | SyncError::Io(_) => "sync_failed",
     };
@@ -485,6 +486,7 @@ mod tests {
             (SyncError::ForeignVault, "sync_foreign_vault"),
             (SyncError::NoVault, "sync_failed"),
             (SyncError::MissingFolder("nodes"), "sync_failed"),
+            (SyncError::UnsafeRemote("symlink".into()), "sync_failed"),
             (SyncError::Locked, "vault_locked"),
             (SyncError::WrongPassword, "wrong_password"),
             (
@@ -498,7 +500,7 @@ mod tests {
         }
         assert_eq!(
             sync_error(SyncError::Git(GitError::Missing)).message,
-            "Sync needs Git 2.30 or newer. Install Git and restart Helix."
+            "Sync needs Git 2.39 or newer. Install Git and restart Helix."
         );
         assert_eq!(
             sync_error(SyncError::Git(GitError::Rejected)).message,

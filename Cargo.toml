@@ -19,7 +19,7 @@ members = [
 exclude = ["crates/helix-rdp/tests/rdp-test-server"]
 
 [workspace.package]
-version = "1.0.0"
+version = "1.0.1"
 edition = "2024"
 license-file = "LICENSE"
 

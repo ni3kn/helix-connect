@@ -93,6 +93,7 @@ pub(crate) async fn create(
         return Err(ApiError::new("weak_password", "Use at least 8 characters"));
     }
     let _adding = state.adding.lock().await;
+    let _kdf = state.kdf_lock.lock().await;
     let (entry, first) = state.vaults.prepare(name.as_deref())?;
     let made_dir = claim(&entry.dir)
         .map_err(|e| ApiError::new("io", format!("Could not make the vault folder: {e}")))?;
@@ -151,6 +152,7 @@ fn claim(dir: &Path) -> std::io::Result<bool> {
 #[tauri::command]
 pub async fn vault_unlock(state: State<'_, AppState>, password: String) -> ApiResult<()> {
     let password = SecretString::from(password);
+    let _kdf = state.kdf_lock.lock().await;
     let entry = state.vaults.active()?;
     let vault = blocking(move || Vault::unlock(&entry.dir, &password)).await??;
     state.set_unlocked(&entry.id, vault)
@@ -260,6 +262,7 @@ pub async fn vault_change_password(
     if new_password.expose_secret().chars().count() < MIN_PASSWORD_LEN {
         return Err(ApiError::new("weak_password", "Use at least 8 characters"));
     }
+    let _kdf = state.kdf_lock.lock().await;
     let dir = state.vault_dir()?;
     blocking(move || {
         let vault = Vault::unlock(&dir, &old_password)?;

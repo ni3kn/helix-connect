@@ -354,6 +354,8 @@ impl<K: RdpSink> Session<K> {
             }
             Control::Blur => {
                 self.focused = false;
+                self.local_text = None;
+                self.clip.last_announced = None;
                 let events = self.input.release_all();
                 self.send_input(events.to_vec()).await?;
             }
@@ -604,11 +606,15 @@ impl<K: RdpSink> Session<K> {
                         .await?;
                 }
                 ClipEvent::DataRequest(format) => {
-                    let response = match (&self.clip.last_announced, format) {
-                        (Some(text), f) if f == ClipboardFormatId::CF_UNICODETEXT => {
-                            OwnedFormatDataResponse::new_unicode_string(text)
+                    let response = if self.focused {
+                        match (&self.clip.last_announced, format) {
+                            (Some(text), f) if f == ClipboardFormatId::CF_UNICODETEXT => {
+                                OwnedFormatDataResponse::new_unicode_string(text)
+                            }
+                            _ => OwnedFormatDataResponse::new_error(),
                         }
-                        _ => OwnedFormatDataResponse::new_error(),
+                    } else {
+                        OwnedFormatDataResponse::new_error()
                     };
                     self.clip_send(|c| c.submit_format_data(response)).await?;
                 }

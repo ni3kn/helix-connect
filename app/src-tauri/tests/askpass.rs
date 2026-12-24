@@ -18,6 +18,7 @@ fn ask(program: &PathBuf, prompt: &str) -> (Option<i32>, String) {
         .arg(prompt)
         .env("HELIX_ASKPASS", "1")
         .env("HELIX_GIT_TOKEN", "glpat-test-token")
+        .env("HELIX_GIT_ORIGIN", "https://127.0.0.1:52410")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -37,6 +38,10 @@ fn answers_git_from_a_path_with_a_space() {
     assert_eq!(
         ask(&app, "Password for 'https://oauth2@127.0.0.1:52410': "),
         (Some(0), "glpat-test-token\n".to_string())
+    );
+    assert_eq!(
+        ask(&app, "Password for 'https://oauth2@evil.example.com': "),
+        (Some(1), String::new())
     );
     assert_eq!(
         ask(

@@ -54,6 +54,8 @@ pub enum SyncError {
         "The {0} folder is missing from the vault folder or was recreated. Sync stopped so its items are not deleted on every device: restore the folder, or clone the vault again from the unlock screen."
     )]
     MissingFolder(&'static str),
+    #[error("The remote repository contains unsafe entries: {0}")]
+    UnsafeRemote(String),
     #[error("{0}")]
     Vault(String),
     #[error("{0}")]
@@ -329,18 +331,22 @@ impl Engine {
         if repo.fetch(remote, cancel)?.is_none() {
             return Err(SyncError::NoVault);
         }
+        repo.validate_tree(REMOTE_REF)?;
         repo.git(&["reset", "-q", "--hard", REMOTE_REF])?;
         // Files the sync does not carry (a token, conflict copies, temp files) are not
-        // taken over; the first sync commits their removal.
+        // taken over; drop them from both disk and the Git index so a later sync can
+        // never commit a newly written local `sync_token.enc`.
+        let mut drop_from_index = Vec::new();
         for path in repo.paths(REMOTE_REF)? {
-            if !merge::is_synced(&path) && !matches!(path.as_str(), ".gitattributes" | ".gitignore")
-            {
+            if !is_stageable(&path) {
+                drop_from_index.push(path.clone());
                 match std::fs::remove_file(temp.join(&path)) {
                     Err(e) if e.kind() != ErrorKind::NotFound => return Err(e.into()),
                     _ => {}
                 }
             }
         }
+        repo.unstage_paths(&drop_from_index)?;
         repo.write_settings()?;
         let header = std::fs::read(temp.join(HEADER_FILE)).map_err(|_| SyncError::NoVault)?;
         if merge::header_vault_id(&header).is_none() {
@@ -424,6 +430,7 @@ impl Crypt for VaultCrypt<'_> {
 /// changes already committed: nothing when the remote is not newer, a fast-forward when
 /// the local branch is behind, else Helix's own merge.
 fn integrate(repo: &Repo<'_>, vault: &Vault, remote_head: &str) -> Result<Report> {
+    repo.validate_tree(remote_head)?;
     let remote_header = repo.show(remote_head, HEADER_FILE)?;
     let remote_id = remote_header.as_deref().and_then(merge::header_vault_id);
     if remote_id.is_none() || remote_id != vault.vault_id()? {
@@ -477,7 +484,7 @@ fn integrate(repo: &Repo<'_>, vault: &Vault, remote_head: &str) -> Result<Report
         }
     };
     // MERGE_HEAD is set: the commit gets both parents.
-    repo.git(&["add", "-A"])?;
+    repo.stage_synced()?;
     repo.git(&["commit", "-q", "-m", COMMIT_MESSAGE])?;
     Ok(report)
 }
@@ -641,12 +648,137 @@ impl Repo<'_> {
                 std::fs::write(marker, "")?;
             }
         }
-        self.git(&["add", "-A"])?;
+        self.stage_synced()?;
         let staged = self
             .git
             .run_status(&self.dir, &["diff", "--cached", "--quiet"])?;
         if staged.status == Some(1) || head.is_none() {
             self.git(&["commit", "-q", "--allow-empty", "-m", COMMIT_MESSAGE])?;
+        }
+        Ok(())
+    }
+
+    /// Stages only allowed vault paths (plus `.gitattributes`/`.gitignore`) and evicts
+    /// any forbidden local-only files (such as `sync_token.enc`) from the Git index.
+    fn stage_synced(&self) -> Result<()> {
+        self.git(&[
+            "rm",
+            "--cached",
+            "-q",
+            "--ignore-unmatch",
+            "--",
+            "sync_token.enc",
+            "known_hosts",
+            "rdp_certs",
+        ])?;
+        let mut paths: BTreeSet<String> = BTreeSet::new();
+        // Existing tracked files that are allowed (captures deletions too).
+        let tracked = self.git(&["ls-files", "-z"])?;
+        for path in split_z(&tracked.stdout) {
+            if is_stageable(&path) {
+                paths.insert(path);
+            }
+        }
+        // Allowed files currently on disk (never following symlinks).
+        for root_file in [
+            ".gitattributes",
+            ".gitignore",
+            HEADER_FILE,
+            "known_hosts.enc",
+            "rdp_certs.enc",
+        ] {
+            if is_regular_file(&self.dir.join(root_file)) {
+                paths.insert(root_file.to_string());
+            }
+        }
+        for kind in ItemKind::ALL {
+            let dir = kind.dir();
+            let Ok(entries) = std::fs::read_dir(self.dir.join(dir)) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let Ok(ft) = entry.file_type() else {
+                    continue;
+                };
+                if !ft.is_file() {
+                    continue;
+                }
+                let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+                    continue;
+                };
+                let rel = format!("{dir}/{name}");
+                if is_stageable(&rel) {
+                    paths.insert(rel);
+                }
+            }
+        }
+        if paths.is_empty() {
+            return Ok(());
+        }
+        let mut input = Vec::new();
+        for p in &paths {
+            input.extend_from_slice(p.as_bytes());
+            input.push(0);
+        }
+        self.git.run_input(
+            &self.dir,
+            &["add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"],
+            &input,
+        )?;
+        Ok(())
+    }
+
+    fn unstage_paths(&self, paths: &[String]) -> Result<()> {
+        if paths.is_empty() {
+            return Ok(());
+        }
+        let mut input = Vec::new();
+        for p in paths {
+            input.extend_from_slice(p.as_bytes());
+            input.push(0);
+        }
+        self.git.run_input(
+            &self.dir,
+            &[
+                "rm",
+                "--cached",
+                "-q",
+                "--ignore-unmatch",
+                "--pathspec-from-file=-",
+                "--pathspec-file-nul",
+            ],
+            &input,
+        )?;
+        Ok(())
+    }
+
+    /// Validates every entry in `rev` before any checkout or merge: only regular
+    /// `100644` blobs, safe UTF-8 relative paths, and no case-insensitive collisions.
+    fn validate_tree(&self, rev: &str) -> Result<()> {
+        let out = self.git(&["ls-tree", "-r", "-z", rev])?;
+        let mut seen_lower: BTreeSet<String> = BTreeSet::new();
+        for entry in out.stdout.split(|b| *b == 0).filter(|e| !e.is_empty()) {
+            let text = std::str::from_utf8(entry)
+                .map_err(|_| SyncError::UnsafeRemote("non-UTF-8 path".into()))?;
+            let Some((meta, path)) = text.split_once('\t') else {
+                return Err(SyncError::UnsafeRemote("malformed tree entry".into()));
+            };
+            let mut parts = meta.split(' ');
+            let (mode, kind) = (parts.next(), parts.next());
+            if mode != Some("100644") || kind != Some("blob") {
+                return Err(SyncError::UnsafeRemote(format!(
+                    "unsupported git mode {} for {path}",
+                    mode.unwrap_or("?")
+                )));
+            }
+            if !is_safe_rel_path(path) {
+                return Err(SyncError::UnsafeRemote(format!("unsafe path {path}")));
+            }
+            if !seen_lower.insert(path.to_ascii_lowercase()) {
+                return Err(SyncError::UnsafeRemote(format!(
+                    "case-colliding path {path}"
+                )));
+            }
         }
         Ok(())
     }
@@ -744,8 +876,8 @@ impl Repo<'_> {
                 continue;
             };
             let mut parts = meta.split(' ');
-            let (_, kind, object) = (parts.next(), parts.next(), parts.next());
-            if let (Some("blob"), Some(object)) = (kind, object) {
+            let (mode, kind, object) = (parts.next(), parts.next(), parts.next());
+            if let (Some("100644"), Some("blob"), Some(object)) = (mode, kind, object) {
                 entries.push((path.to_string(), object.to_string()));
             }
         }
@@ -792,6 +924,26 @@ impl Repo<'_> {
         }
         Ok(blobs)
     }
+}
+
+fn is_stageable(path: &str) -> bool {
+    merge::is_synced(path) || matches!(path, ".gitattributes" | ".gitignore")
+}
+
+fn is_regular_file(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file())
+}
+
+fn is_safe_rel_path(path: &str) -> bool {
+    if path.is_empty()
+        || path.starts_with('/')
+        || path.contains('\\')
+        || path.chars().any(|c| c.is_control())
+    {
+        return false;
+    }
+    path.split('/')
+        .all(|seg| !seg.is_empty() && seg != "." && seg != "..")
 }
 
 fn split_z(bytes: &[u8]) -> Vec<String> {
@@ -889,5 +1041,81 @@ mod tests {
             SyncError::from(GitError::AuthFailed).to_string(),
             "The repository refused the token. Check it under Change token."
         );
+    }
+
+    #[test]
+    fn validate_tree_rejects_symlinks_and_case_collisions() {
+        let dir = tempfile::tempdir().unwrap();
+        let git = Git::new();
+        let repo = Repo {
+            git: &git,
+            dir: dir.path().to_path_buf(),
+        };
+        repo.git(&["init", "-q"]).unwrap();
+        let blob = repo
+            .git
+            .run_input(dir.path(), &["hash-object", "-w", "--stdin"], b"target")
+            .unwrap()
+            .text();
+        // Tree containing a symlink (mode 120000).
+        let tree_in = format!("120000 blob {blob}\tevil-link\n");
+        let tree = repo
+            .git
+            .run_input(dir.path(), &["mktree"], tree_in.as_bytes())
+            .unwrap()
+            .text();
+        let commit = repo
+            .git
+            .run_input(dir.path(), &["commit-tree", &tree], b"sym\n")
+            .unwrap()
+            .text();
+        assert!(matches!(
+            repo.validate_tree(&commit),
+            Err(SyncError::UnsafeRemote(_))
+        ));
+
+        // Tree containing a case-insensitive path collision.
+        let collide_in =
+            format!("100644 blob {blob}\tvault.json\n100644 blob {blob}\tVAULT.JSON\n");
+        let collide_tree = repo
+            .git
+            .run_input(dir.path(), &["mktree"], collide_in.as_bytes())
+            .unwrap()
+            .text();
+        let collide_commit = repo
+            .git
+            .run_input(dir.path(), &["commit-tree", &collide_tree], b"collide\n")
+            .unwrap()
+            .text();
+        assert!(matches!(
+            repo.validate_tree(&collide_commit),
+            Err(SyncError::UnsafeRemote(_))
+        ));
+    }
+
+    #[test]
+    fn stage_synced_never_commits_sync_token_or_untracked_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let git = Git::new();
+        let repo = Repo {
+            git: &git,
+            dir: dir.path().to_path_buf(),
+        };
+        repo.git(&["init", "-q"]).unwrap();
+        repo.write_settings().unwrap();
+        // Force-track sync_token.enc in the index to simulate a malicious remote.
+        std::fs::write(dir.path().join("sync_token.enc"), b"secret-token").unwrap();
+        std::fs::write(dir.path().join("stray.txt"), b"should-not-commit").unwrap();
+        std::fs::write(dir.path().join(HEADER_FILE), b"{}").unwrap();
+        repo.git(&["add", "-f", "sync_token.enc"]).unwrap();
+
+        repo.commit_all().unwrap();
+
+        let committed = repo.paths("HEAD").unwrap();
+        assert!(committed.contains(&HEADER_FILE.to_string()));
+        assert!(!committed.contains(&"sync_token.enc".to_string()));
+        assert!(!committed.contains(&"stray.txt".to_string()));
+        // Local sync_token.enc must still exist on disk.
+        assert!(dir.path().join("sync_token.enc").is_file());
     }
 }

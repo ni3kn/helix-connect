@@ -659,6 +659,9 @@ impl Job<'_, '_> {
             self.pending_temp = None;
             match copied {
                 Ok(()) => {
+                    if !self.t.src.is_local() && self.t.dst.is_local() {
+                        self.t.dst.mark_remote_download(&target).await;
+                    }
                     self.summary.copied += 1;
                     self.written.push(target.clone());
                     // Move across file systems: a file goes as soon as it is fully copied.

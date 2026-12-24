@@ -43,9 +43,9 @@ impl KdfParams {
     };
     /// Upper limits for parameters read from a vault header. A tampered or corrupt
     /// header must not make unlocking allocate gigabytes or spin for hours.
-    pub const MAX_M_KIB: u32 = 2 * 1024 * 1024;
-    pub const MAX_T: u32 = 64;
-    pub const MAX_P: u32 = 16;
+    pub const MAX_M_KIB: u32 = 256 * 1024;
+    pub const MAX_T: u32 = 6;
+    pub const MAX_P: u32 = 4;
 
     pub fn within_bounds(&self) -> bool {
         (1..=Self::MAX_M_KIB).contains(&self.m_kib)
