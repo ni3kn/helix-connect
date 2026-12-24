@@ -12,6 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use helix_vault::{
     FOLDER_MARKER, HEADER_FILE, ItemKind, Vault, VaultError, VaultPath, atomic_write,
+    read_bounded_header,
 };
 use secrecy::SecretString;
 use serde::Serialize;
@@ -56,6 +57,8 @@ pub enum SyncError {
     MissingFolder(&'static str),
     #[error("The remote repository contains unsafe entries: {0}")]
     UnsafeRemote(String),
+    #[error("The remote vault header failed authentication or rollback checks: {0}")]
+    InvalidHeader(String),
     #[error("{0}")]
     Vault(String),
     #[error("{0}")]
@@ -320,7 +323,7 @@ impl Engine {
         let (parent, name) = split(vault_dir)?;
         std::fs::create_dir_all(&parent)?;
         let temp = parent.join(format!("{name}.clone-{}", stamp()));
-        std::fs::create_dir(&temp)?;
+        create_private_dir(&temp)?;
         let mut cloned = Cloned {
             dir: Some(temp.clone()),
             vault: None,
@@ -348,7 +351,8 @@ impl Engine {
         }
         repo.unstage_paths(&drop_from_index)?;
         repo.write_settings()?;
-        let header = std::fs::read(temp.join(HEADER_FILE)).map_err(|_| SyncError::NoVault)?;
+        let header =
+            read_bounded_header(&temp.join(HEADER_FILE)).map_err(|_| SyncError::NoVault)?;
         if merge::header_vault_id(&header).is_none() {
             return Err(SyncError::NoVault);
         }
@@ -443,6 +447,23 @@ fn integrate(repo: &Repo<'_>, vault: &Vault, remote_head: &str) -> Result<Report
     };
     if repo.is_ancestor(remote_head, &head)? {
         return Ok(Report::default());
+    }
+    // Cryptographically authenticate any remote header change and block rollbacks
+    // before touching HEAD or the work tree.
+    let local_header = repo.show(&head, HEADER_FILE)?;
+    if remote_header != local_header {
+        let remote_bytes = remote_header
+            .as_deref()
+            .ok_or_else(|| SyncError::InvalidHeader("missing remote header".into()))?;
+        let remote_epoch = vault
+            .verify_header_update(remote_bytes)
+            .map_err(|e| SyncError::InvalidHeader(e.to_string()))?;
+        let local_epoch = vault.header_epoch()?;
+        if remote_epoch <= local_epoch {
+            return Err(SyncError::InvalidHeader(format!(
+                "remote epoch {remote_epoch} is not newer than local epoch {local_epoch}"
+            )));
+        }
     }
     let changed = repo.diff(&head, remote_head)?;
     // A fast-forward takes the remote's files as they are, so only when it changes
@@ -934,6 +955,18 @@ fn is_regular_file(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file())
 }
 
+fn create_private_dir(dir: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new().mode(0o700).create(dir)
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::create_dir(dir)
+    }
+}
+
 fn is_safe_rel_path(path: &str) -> bool {
     if path.is_empty()
         || path.starts_with('/')
@@ -1117,5 +1150,91 @@ mod tests {
         assert!(!committed.contains(&"stray.txt".to_string()));
         // Local sync_token.enc must still exist on disk.
         assert!(dir.path().join("sync_token.enc").is_file());
+    }
+
+    #[test]
+    fn integrate_rejects_unauthenticated_and_rolled_back_remote_header() {
+        let dir = tempfile::tempdir().unwrap();
+        let pw1 = SecretString::from("password-one".to_string());
+        let pw2 = SecretString::from("password-two".to_string());
+        let vault = Vault::create(dir.path(), &pw1, helix_vault::KdfParams::INSECURE_FAST).unwrap();
+        let git = Git::new();
+        let repo = Repo {
+            git: &git,
+            dir: dir.path().to_path_buf(),
+        };
+        repo.git(&["init", "-q"]).unwrap();
+        repo.write_settings().unwrap();
+        repo.commit_all().unwrap();
+        let old_header = std::fs::read(dir.path().join(HEADER_FILE)).unwrap();
+
+        // Legitimately bump header to epoch 2 on local.
+        vault
+            .change_password(&pw2, helix_vault::KdfParams::INSECURE_FAST)
+            .unwrap();
+        repo.commit_all().unwrap();
+        let head = repo.head().unwrap().unwrap();
+
+        // Build a remote commit with a tampered header (same vault_id, forged epoch 3).
+        let mut tampered: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.path().join(HEADER_FILE)).unwrap()).unwrap();
+        tampered["epoch"] = serde_json::json!(3);
+        let tampered_blob = repo
+            .git
+            .run_input(
+                dir.path(),
+                &["hash-object", "-w", "--stdin"],
+                &serde_json::to_vec(&tampered).unwrap(),
+            )
+            .unwrap()
+            .text();
+        let tree_in = format!("100644 blob {tampered_blob}\t{HEADER_FILE}\n");
+        let tree = repo
+            .git
+            .run_input(dir.path(), &["mktree"], tree_in.as_bytes())
+            .unwrap()
+            .text();
+        let forged_commit = repo
+            .git
+            .run_input(
+                dir.path(),
+                &["commit-tree", &tree, "-p", &head],
+                b"forged\n",
+            )
+            .unwrap()
+            .text();
+        assert!(matches!(
+            integrate(&repo, &vault, &forged_commit),
+            Err(SyncError::InvalidHeader(_))
+        ));
+        // Local HEAD must be untouched.
+        assert_eq!(repo.head().unwrap().as_deref(), Some(head.as_str()));
+
+        // Build a remote commit that tries to roll back to the valid epoch-1 header.
+        let old_blob = repo
+            .git
+            .run_input(dir.path(), &["hash-object", "-w", "--stdin"], &old_header)
+            .unwrap()
+            .text();
+        let rb_tree_in = format!("100644 blob {old_blob}\t{HEADER_FILE}\n");
+        let rb_tree = repo
+            .git
+            .run_input(dir.path(), &["mktree"], rb_tree_in.as_bytes())
+            .unwrap()
+            .text();
+        let rb_commit = repo
+            .git
+            .run_input(
+                dir.path(),
+                &["commit-tree", &rb_tree, "-p", &head],
+                b"rollback\n",
+            )
+            .unwrap()
+            .text();
+        assert!(matches!(
+            integrate(&repo, &vault, &rb_commit),
+            Err(SyncError::InvalidHeader(_))
+        ));
+        assert_eq!(repo.head().unwrap().as_deref(), Some(head.as_str()));
     }
 }

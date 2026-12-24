@@ -11,6 +11,7 @@
 </p>
 
 <p align="center">
+  <img alt="Status: Early Access" src="https://img.shields.io/badge/status-early_access-f59e0b?labelColor=090c12">
   <img alt="Windows 10 and 11 (x64)" src="https://img.shields.io/badge/Windows-10_%7C_11_(x64)-0f141e?labelColor=090c12">
   <img alt="Linux (.deb and AppImage)" src="https://img.shields.io/badge/Linux-.deb_%7C_AppImage-0f141e?labelColor=090c12">
   <img alt="Built with Rust and Tauri 2" src="https://img.shields.io/badge/Rust_%2B_Tauri_2-38bdf8?labelColor=090c12">
@@ -32,8 +33,10 @@
 </table>
 
 > [!NOTE]
+> **Early access:** Helix is under active development. Features and UI may still change between releases, and the app has not undergone an independent third-party security audit yet.
+>
 > **Windows SmartScreen:** Download the `.msi` (Windows) or `.deb` / `.AppImage` (Linux) and `SHA256SUMS.txt` from [Releases](https://github.com/ni3kn/helix-connect/releases).
-> The v1 installers are not code-signed yet, so Windows SmartScreen will warn on the MSI. Click **More info** and then **Run anyway**.
+> The installers are not code-signed yet, so Windows SmartScreen will warn on the MSI. Click **More info** and then **Run anyway**.
 
 ---
 
@@ -72,7 +75,7 @@
 ### Vault & Git sync
 - Hosts, passwords, SSH keys, snippets, and trusted host/RDP certs are encrypted with **Argon2id + XChaCha20-Poly1305** and locked on idle.
 - Keep multiple vaults with separate master passwords and sync repos. Switch from the status bar, command palette, or lock screen (active sessions and forwards close automatically).
-- Optional HTTPS Git sync using any private repo (needs Git 2.30+ on `PATH`). Sync tokens stay encrypted locally and never end up in `.git/config`. Syncs on unlock, 10 s after edits, every 5 min, and manually, with three-way merge and a **Conflicts** resolver in the Sync dialog.
+- Optional HTTPS Git sync using any private repo (needs Git 2.39+ on `PATH`). Sync tokens stay encrypted locally and never end up in `.git/config`. Syncs on unlock, 10 s after edits, every 5 min, and manually, with three-way merge and a **Conflicts** resolver in the Sync dialog.
 
 ### UI & themes
 - **Activity bar & Home:** switch between **Connections**, **Port Forwards**, **Snippets**, and **Sync**, or open **Home** over running tabs for **Quick Connect**, **Pinned** hosts (synced via tags), and per-vault **Recent** hosts.

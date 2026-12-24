@@ -151,6 +151,7 @@ pub fn sync_error(e: SyncError) -> ApiError {
         | SyncError::NoVault
         | SyncError::MissingFolder(_)
         | SyncError::UnsafeRemote(_)
+        | SyncError::InvalidHeader(_)
         | SyncError::Vault(_)
         | SyncError::Io(_) => "sync_failed",
     };

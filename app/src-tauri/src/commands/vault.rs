@@ -136,13 +136,21 @@ pub(crate) async fn create(
     Ok(stopped)
 }
 
-/// Makes the folder; `true`: it was not there, so this call may remove it again. In one
-/// step, so another instance cannot make it between a check and the cleanup.
+/// Makes the folder (private 0700 on Unix); `true`: it was not there, so this call
+/// may remove it again. In one step, so another instance cannot make it between a check
+/// and the cleanup.
 fn claim(dir: &Path) -> std::io::Result<bool> {
     if let Some(parent) = dir.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    match std::fs::create_dir(dir) {
+    #[cfg(unix)]
+    let res = {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new().mode(0o700).create(dir)
+    };
+    #[cfg(not(unix))]
+    let res = std::fs::create_dir(dir);
+    match res {
         Ok(()) => Ok(true),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
         Err(e) => Err(e),
@@ -249,8 +257,8 @@ pub fn vault_problems(state: State<'_, AppState>) -> ApiResult<Vec<String>> {
     state.with_vault(|v| Ok(v.unreadable_items()?))
 }
 
-/// Does not protect what Git history already holds: see `Vault::change_password`. No UI
-/// calls this yet; one must show the warning from the audit round 4 spec first.
+/// Rotates the vault data key (`rekey_password`) and updates the master password.
+/// Older Git history snapshots remain encrypted under the previous key/password.
 #[tauri::command]
 pub async fn vault_change_password(
     state: State<'_, AppState>,
@@ -263,12 +271,17 @@ pub async fn vault_change_password(
         return Err(ApiError::new("weak_password", "Use at least 8 characters"));
     }
     let _kdf = state.kdf_lock.lock().await;
-    let dir = state.vault_dir()?;
-    blocking(move || {
-        let vault = Vault::unlock(&dir, &old_password)?;
-        vault.change_password(&new_password, KdfParams::DEFAULT)
+    let active = state.vaults.active()?;
+    let dir = active.dir.clone();
+    let rekeyed = blocking(move || -> helix_vault::Result<Vault> {
+        let mut vault = Vault::unlock(&dir, &old_password)?;
+        vault.rekey_password(&new_password, KdfParams::DEFAULT)?;
+        Ok(vault)
     })
     .await??;
+    if state.is_unlocked() {
+        state.set_unlocked(&active.id, rekeyed)?;
+    }
     // The new vault.json was written through a vault of its own, without the app's
     // change hook: tell the sync scheduler here.
     (state.sync.change_hook())();

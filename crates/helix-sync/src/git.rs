@@ -14,6 +14,10 @@ use tokio_util::sync::CancellationToken;
 pub const MIN_VERSION: (u32, u32) = (2, 39);
 /// A fetch, push or ls-remote that takes longer is killed (with what it started).
 pub const NETWORK_TIMEOUT: Duration = Duration::from_secs(60);
+/// Local git commands also get a bounded deadline so corrupt/huge repos cannot hang forever.
+pub const LOCAL_TIMEOUT: Duration = Duration::from_secs(120);
+/// Maximum stdout bytes read from a single git invocation (prevents OOM from huge blobs).
+pub const MAX_STDOUT_BYTES: usize = 64 * 1024 * 1024;
 /// Set to `1` for the askpass process: helix-app then answers the prompt and exits.
 pub const ASKPASS_ENV: &str = "HELIX_ASKPASS";
 /// The token, for the askpass process only.
@@ -272,7 +276,10 @@ impl Git {
             .enable_all()
             .build()
             .map_err(|e| GitError::Failed(format!("Could not start git: {e}")))?;
-        let timeout = network.map(|_| self.timeout);
+        let timeout = match network {
+            Some(_) => self.timeout,
+            None => LOCAL_TIMEOUT,
+        };
         let cancel = network.map(|(_, cancel)| cancel.clone());
         let (status, stdout, stderr) = runtime.block_on(async {
             let process = host.spawn(&argv).await.map_err(|e| match e {
@@ -280,12 +287,7 @@ impl Git {
                 e => GitError::Failed(format!("Could not start git: {e}")),
             })?;
             let run = collect(process, input);
-            let expired = async {
-                match timeout {
-                    Some(t) => tokio::time::sleep(t).await,
-                    None => std::future::pending().await,
-                }
-            };
+            let expired = tokio::time::sleep(timeout);
             let cancelled = async {
                 match &cancel {
                     Some(c) => c.cancelled().await,
@@ -297,7 +299,7 @@ impl Git {
             tokio::select! {
                 out = run => out,
                 () = expired => Err(GitError::Offline {
-                    detail: format!("no answer within {} s", self.timeout.as_secs()),
+                    detail: format!("no answer within {} s", timeout.as_secs()),
                 }),
                 () = cancelled => Err(GitError::Cancelled),
             }
@@ -317,7 +319,7 @@ async fn collect(
 ) -> Result<(Option<i32>, Vec<u8>, Vec<u8>)> {
     let Process {
         stdin,
-        mut stdout,
+        stdout,
         done,
     } = process;
     let write = async move {
@@ -331,10 +333,17 @@ async fn collect(
     };
     let read = async {
         let mut buf = Vec::new();
-        stdout.read_to_end(&mut buf).await.map(|_| buf)
+        let mut limited = stdout.take((MAX_STDOUT_BYTES + 1) as u64);
+        limited.read_to_end(&mut buf).await.map(|_| buf)
     };
     let ((), out) = tokio::join!(write, read);
     let out = out.map_err(|e| GitError::Failed(format!("Could not read git's output: {e}")))?;
+    if out.len() > MAX_STDOUT_BYTES {
+        return Err(GitError::Failed(format!(
+            "git output exceeded {} MiB limit",
+            MAX_STDOUT_BYTES / (1024 * 1024)
+        )));
+    }
     let done = done
         .await
         .map_err(|e| GitError::Failed(format!("git failed: {e}")))?;

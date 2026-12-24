@@ -640,6 +640,7 @@ async fn clone_as_vault(
     password: SecretString,
 ) -> ApiResult<(Vec<ForwardInfo>, Option<PathBuf>)> {
     let _adding = state.adding.lock().await;
+    let _kdf = state.kdf_lock.lock().await;
     let (mut entry, _first) = state.vaults.prepare(name.as_deref())?;
     entry.sync_url = Some(remote.url.clone());
     let token = remote.token.clone();

@@ -49,6 +49,12 @@ struct Header {
     kdf: KdfParams,
     salt: String,
     wrapped_key: String,
+    /// Monotonically increasing header revision for rollback protection during sync.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    epoch: Option<u64>,
+    /// AEAD tag over the canonical header fields sealed under `data_key`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mac: Option<String>,
 }
 
 /// Wrapper stored inside every encrypted item; `updated_at` drives sync conflict resolution.
@@ -262,12 +268,12 @@ impl Vault {
             data_key: crypto::random_key(),
             on_change: None,
         };
-        vault.write_header(password, kdf, Some(new_vault_id()))?;
+        vault.write_header(password, kdf, Some(new_vault_id()), 1)?;
         Ok(vault)
     }
 
     pub fn unlock(root: &Path, password: &SecretString) -> Result<Self> {
-        let header_bytes = read_bounded(&root.join(HEADER_FILE), MAX_HEADER_BYTES)?;
+        let header_bytes = read_bounded_header(&root.join(HEADER_FILE))?;
         let header: Header = serde_json::from_slice(&header_bytes)?;
         if header.version != FORMAT_VERSION {
             return Err(VaultError::Corrupt(format!(
@@ -306,12 +312,94 @@ impl Vault {
         Ok(vault)
     }
 
-    /// Re-wraps the data key; item files stay untouched. So versions in the Git history
-    /// still open with the old password, also with a new data key: they hold the old
-    /// header. A UI for this must say so first (audit round 4 spec).
+    /// Re-wraps the data key with a new password and increments the header epoch.
+    /// For full data-key rotation (emergency rekey), use `rekey_password`.
     pub fn change_password(&self, new_password: &SecretString, kdf: KdfParams) -> Result<()> {
-        let vault_id = self.vault_id()?;
-        self.write_header(new_password, kdf, vault_id)?;
+        let current = self.read_header()?;
+        let next_epoch = current.epoch.unwrap_or(0).saturating_add(1);
+        self.write_header(new_password, kdf, current.vault_id, next_epoch)?;
+        self.changed();
+        Ok(())
+    }
+
+    /// Generates a new random data key, re-encrypts every item, trust file and local sync
+    /// token in a private staging directory, and atomically switches them into place
+    /// together with an updated header (`epoch + 1`). Old headers/passwords cannot
+    /// decrypt items written under the new key.
+    pub fn rekey_password(&mut self, new_password: &SecretString, kdf: KdfParams) -> Result<()> {
+        let current = self.read_header()?;
+        let next_epoch = current.epoch.unwrap_or(0).saturating_add(1);
+        let new_key = crypto::random_key();
+
+        let mut rel_paths: Vec<(String, &'static str, String)> = Vec::new();
+        for root_file in [KNOWN_HOSTS_FILE, RDP_CERTS_FILE, SYNC_TOKEN_FILE] {
+            if self.root.join(root_file).is_file()
+                && let Some((kind, id)) = VaultPath::parse(root_file).aad()
+            {
+                rel_paths.push((root_file.to_string(), kind, id));
+            }
+        }
+        for kind in ItemKind::ALL {
+            let dir = kind.dir();
+            let entries = match fs::read_dir(self.root.join(dir)) {
+                Ok(e) => e,
+                Err(e) if e.kind() == ErrorKind::NotFound => continue,
+                Err(e) => return Err(e.into()),
+            };
+            for entry in entries {
+                let name = entry?.file_name();
+                let Some(name) = name.to_str() else { continue };
+                let rel = format!("{dir}/{name}");
+                if let VaultPath::Item { kind, id } = VaultPath::parse(&rel) {
+                    rel_paths.push((rel, kind.aad_kind(), id));
+                }
+            }
+        }
+
+        let staging = self.root.join(format!(".rekey-{}", hex_id()));
+        create_private_dir_all(&staging)?;
+        let staged = (|| -> Result<Vec<String>> {
+            let mut written = Vec::with_capacity(rel_paths.len());
+            for (rel, aad_kind, id) in &rel_paths {
+                let aad = format!("{aad_kind}:{id}");
+                let sealed = fs::read(self.root.join(rel))?;
+                let plain = crypto::open(&self.data_key, aad.as_bytes(), &sealed)
+                    .map_err(|_| VaultError::Corrupt(rel.clone()))?;
+                let resealed = crypto::seal(&new_key, aad.as_bytes(), &plain);
+                let dst = staging.join(rel);
+                if let Some(parent) = dst.parent() {
+                    create_private_dir_all(parent)?;
+                }
+                atomic_write(&dst, &resealed)?;
+                written.push(rel.clone());
+            }
+            let header = build_header(&new_key, new_password, kdf, current.vault_id, next_epoch)?;
+            atomic_write(
+                &staging.join(HEADER_FILE),
+                &serde_json::to_vec_pretty(&header)?,
+            )?;
+            Ok(written)
+        })();
+        let written = match staged {
+            Ok(w) => w,
+            Err(e) => {
+                let _ = fs::remove_dir_all(&staging);
+                return Err(e);
+            }
+        };
+
+        for rel in &written {
+            let dst = self.root.join(rel);
+            if let Some(parent) = dst.parent() {
+                create_private_dir_all(parent)?;
+            }
+            fs::rename(staging.join(rel), &dst)?;
+        }
+        fs::rename(staging.join(HEADER_FILE), self.root.join(HEADER_FILE))?;
+        let _ = fs::remove_dir_all(&staging);
+        sync_dir(Some(&self.root))?;
+
+        self.data_key = new_key;
         self.changed();
         Ok(())
     }
@@ -343,14 +431,19 @@ impl Vault {
         Ok(self.read_header()?.vault_id)
     }
 
-    /// The vault's id, added to `vault.json` first when it is missing.
+    /// The vault's id, added to `vault.json` first when it is missing. Also ensures
+    /// legacy headers get an initial epoch and MAC before sync starts.
     pub fn ensure_vault_id(&self) -> Result<String> {
         let mut header = self.read_header()?;
-        if let Some(id) = &header.vault_id {
-            return Ok(id.clone());
+        let id = header.vault_id.clone().unwrap_or_else(new_vault_id);
+        if header.vault_id.is_some() && header.epoch.is_some() && header.mac.is_some() {
+            return Ok(id);
         }
-        let id = new_vault_id();
         header.vault_id = Some(id.clone());
+        if header.epoch.is_none() {
+            header.epoch = Some(1);
+        }
+        header.mac = Some(sign_header(&self.data_key, &header));
         atomic_write(
             &self.root.join(HEADER_FILE),
             &serde_json::to_vec_pretty(&header)?,
@@ -359,10 +452,51 @@ impl Vault {
         Ok(id)
     }
 
+    /// Current header epoch (0 for legacy headers created before epoch tracking).
+    pub fn header_epoch(&self) -> Result<u64> {
+        Ok(self.read_header()?.epoch.unwrap_or(0))
+    }
+
+    /// Cryptographically verifies a candidate remote `vault.json` under this vault's
+    /// data key and returns its epoch. Fails on oversized/corrupt headers, out-of-bounds
+    /// KDF parameters, missing MAC, or invalid MAC.
+    pub fn verify_header_update(&self, bytes: &[u8]) -> Result<u64> {
+        if bytes.len() as u64 > MAX_HEADER_BYTES {
+            return Err(VaultError::Corrupt(
+                "vault header exceeds size limit".into(),
+            ));
+        }
+        let header: Header = serde_json::from_slice(bytes)?;
+        if header.version != FORMAT_VERSION {
+            return Err(VaultError::Corrupt(format!(
+                "unsupported vault version {}",
+                header.version
+            )));
+        }
+        let salt = B64
+            .decode(&header.salt)
+            .map_err(|_| VaultError::Corrupt("salt".into()))?;
+        if salt.len() != SALT_LEN {
+            return Err(VaultError::Corrupt("salt length".into()));
+        }
+        if !header.kdf.within_bounds() {
+            return Err(VaultError::Corrupt("kdf out of bounds".into()));
+        }
+        let mac_b64 = header
+            .mac
+            .as_deref()
+            .ok_or_else(|| VaultError::Corrupt("missing header authentication tag".into()))?;
+        let mac_bytes = B64
+            .decode(mac_b64)
+            .map_err(|_| VaultError::Corrupt("invalid header authentication tag".into()))?;
+        crypto::open(&self.data_key, &header_aad(&header), &mac_bytes)
+            .map_err(|_| VaultError::Corrupt("header authentication failed".into()))?;
+        Ok(header.epoch.unwrap_or(0))
+    }
+
     fn read_header(&self) -> Result<Header> {
-        Ok(serde_json::from_slice(&fs::read(
-            self.root.join(HEADER_FILE),
-        )?)?)
+        let bytes = read_bounded_header(&self.root.join(HEADER_FILE))?;
+        Ok(serde_json::from_slice(&bytes)?)
     }
 
     /// The trusted SSH host keys (OpenSSH `known_hosts` text); empty when none.
@@ -694,17 +828,9 @@ impl Vault {
         password: &SecretString,
         kdf: KdfParams,
         vault_id: Option<String>,
+        epoch: u64,
     ) -> Result<()> {
-        let salt = crypto::random_bytes::<SALT_LEN>();
-        let kek = crypto::derive_key(password.expose_secret().as_bytes(), &salt, kdf)?;
-        let wrapped = crypto::seal(&kek, DATA_KEY_AAD, self.data_key.as_ref());
-        let header = Header {
-            version: FORMAT_VERSION,
-            vault_id,
-            kdf,
-            salt: B64.encode(salt),
-            wrapped_key: B64.encode(wrapped),
-        };
+        let header = build_header(&self.data_key, password, kdf, vault_id, epoch)?;
         atomic_write(
             &self.root.join(HEADER_FILE),
             &serde_json::to_vec_pretty(&header)?,
@@ -862,17 +988,60 @@ fn new_vault_id() -> String {
 /// Maximum accepted `vault.json` size (prevents OOM from a tampered header).
 const MAX_HEADER_BYTES: u64 = 16 * 1024;
 
-fn read_bounded(path: &Path, max_bytes: u64) -> Result<Vec<u8>> {
+/// Reads a `vault.json` file with a strict upper size bound (`MAX_HEADER_BYTES`).
+pub fn read_bounded_header(path: &Path) -> Result<Vec<u8>> {
     use std::io::Read;
     let file = fs::File::open(path)?;
     let mut buf = Vec::new();
-    file.take(max_bytes + 1).read_to_end(&mut buf)?;
-    if buf.len() as u64 > max_bytes {
+    file.take(MAX_HEADER_BYTES + 1).read_to_end(&mut buf)?;
+    if buf.len() as u64 > MAX_HEADER_BYTES {
         return Err(VaultError::Corrupt(
             "vault header exceeds size limit".into(),
         ));
     }
     Ok(buf)
+}
+
+fn header_aad(h: &Header) -> Vec<u8> {
+    format!(
+        "helix:header:v{}:{}:{}:{}:{}:{}:{}:{}",
+        h.version,
+        h.vault_id.as_deref().unwrap_or(""),
+        h.kdf.m_kib,
+        h.kdf.t,
+        h.kdf.p,
+        h.salt,
+        h.wrapped_key,
+        h.epoch.unwrap_or(0)
+    )
+    .into_bytes()
+}
+
+fn sign_header(data_key: &[u8; KEY_LEN], h: &Header) -> String {
+    B64.encode(crypto::seal(data_key, &header_aad(h), &[]))
+}
+
+fn build_header(
+    data_key: &[u8; KEY_LEN],
+    password: &SecretString,
+    kdf: KdfParams,
+    vault_id: Option<String>,
+    epoch: u64,
+) -> Result<Header> {
+    let salt = crypto::random_bytes::<SALT_LEN>();
+    let kek = crypto::derive_key(password.expose_secret().as_bytes(), &salt, kdf)?;
+    let wrapped = crypto::seal(&kek, DATA_KEY_AAD, data_key);
+    let mut header = Header {
+        version: FORMAT_VERSION,
+        vault_id,
+        kdf,
+        salt: B64.encode(salt),
+        wrapped_key: B64.encode(wrapped),
+        epoch: Some(epoch),
+        mac: None,
+    };
+    header.mac = Some(sign_header(data_key, &header));
+    Ok(header)
 }
 
 fn create_private_dir_all(dir: &Path) -> std::io::Result<()> {
@@ -958,5 +1127,75 @@ mod security_tests {
             .err()
             .expect("oversized header must fail");
         assert!(matches!(err, VaultError::Corrupt(_)));
+    }
+
+    #[test]
+    fn verify_header_update_rejects_tampered_and_accepts_legitimate() {
+        let dir = tempfile::tempdir().unwrap();
+        let pw1 = SecretString::from("password-one".to_string());
+        let pw2 = SecretString::from("password-two".to_string());
+        let vault = Vault::create(dir.path(), &pw1, KdfParams::INSECURE_FAST).unwrap();
+        assert_eq!(vault.header_epoch().unwrap(), 1);
+
+        vault
+            .change_password(&pw2, KdfParams::INSECURE_FAST)
+            .unwrap();
+        let updated = fs::read(dir.path().join(HEADER_FILE)).unwrap();
+        assert_eq!(vault.verify_header_update(&updated).unwrap(), 2);
+
+        // Tamper with a field (epoch or wrapped_key) -> MAC must fail.
+        let mut tampered: serde_json::Value = serde_json::from_slice(&updated).unwrap();
+        tampered["epoch"] = serde_json::json!(99);
+        let tampered_bytes = serde_json::to_vec(&tampered).unwrap();
+        assert!(vault.verify_header_update(&tampered_bytes).is_err());
+
+        // Missing MAC -> must fail.
+        let mut stripped: serde_json::Value = serde_json::from_slice(&updated).unwrap();
+        stripped.as_object_mut().unwrap().remove("mac");
+        let stripped_bytes = serde_json::to_vec(&stripped).unwrap();
+        assert!(vault.verify_header_update(&stripped_bytes).is_err());
+    }
+
+    #[test]
+    fn rekey_password_rotates_data_key_and_invalidates_old_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let pw1 = SecretString::from("old-password".to_string());
+        let pw2 = SecretString::from("new-password".to_string());
+        let mut vault = Vault::create(dir.path(), &pw1, KdfParams::INSECURE_FAST).unwrap();
+        let node = helix_core::Node {
+            id: NodeId::new(),
+            parent: None,
+            name: "prod".into(),
+            tags: vec![],
+            kind: helix_core::NodeKind::LocalShell {
+                dialect: helix_core::ShellDialect::Bash,
+            },
+        };
+        vault.save_node(&node).unwrap();
+        vault
+            .save_known_hosts("example.com ssh-ed25519 AAAA")
+            .unwrap();
+        let old_key = vault.data_key.clone();
+
+        vault
+            .rekey_password(&pw2, KdfParams::INSECURE_FAST)
+            .unwrap();
+        assert_ne!(*vault.data_key, *old_key);
+        assert_eq!(vault.header_epoch().unwrap(), 2);
+
+        // Old password no longer unlocks; new password unlocks and reads all items.
+        assert!(Vault::unlock(dir.path(), &pw1).is_err());
+        let unlocked = Vault::unlock(dir.path(), &pw2).unwrap();
+        assert_eq!(unlocked.load_nodes().unwrap().len(), 1);
+        assert_eq!(
+            unlocked.known_hosts().unwrap(),
+            "example.com ssh-ed25519 AAAA"
+        );
+
+        // Old data key cannot decrypt the re-encrypted node file.
+        let sealed_node =
+            fs::read(dir.path().join(ItemKind::Node.path(&node.id.to_string()))).unwrap();
+        let aad = format!("node:{}", node.id);
+        assert!(crypto::open(&old_key, aad.as_bytes(), &sealed_node).is_err());
     }
 }

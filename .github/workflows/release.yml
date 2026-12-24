@@ -65,26 +65,11 @@ jobs:
           $fileVersion = (Get-Item $exe).VersionInfo.FileVersion
           if ($fileVersion -ne $version) { throw "FileVersion $fileVersion != $version" }
 
-      - name: Sign MSI for updater
-        working-directory: app
-        shell: pwsh
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: |
-          if ($env:TAURI_SIGNING_PRIVATE_KEY) {
-            $msi = (Get-ChildItem ../target/release/bundle/msi/*.msi | Select-Object -First 1).FullName
-            npx --no-install tauri signer sign $msi
-          } elseif ($env:GITHUB_REF -like 'refs/tags/v*') {
-            throw "TAURI_SIGNING_PRIVATE_KEY secret is required for tagged releases"
-          }
-
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: installer-windows
           path: |
             target/release/bundle/msi/*.msi
-            target/release/bundle/msi/*.msi.sig
           if-no-files-found: error
 
   build-linux:
@@ -147,27 +132,12 @@ jobs:
           "$appimage" --appimage-extract > /dev/null
           test -x squashfs-root/usr/bin/helix-app
 
-      - name: Sign AppImage for updater
-        working-directory: app
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: |
-          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
-            appimage="$(realpath ../target/release/bundle/appimage/*.AppImage)"
-            npx --no-install tauri signer sign "$appimage"
-          elif [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            echo "TAURI_SIGNING_PRIVATE_KEY secret is required for tagged releases" >&2
-            exit 1
-          fi
-
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: installer-linux
           path: |
             target/release/bundle/deb/*.deb
             target/release/bundle/appimage/*.AppImage
-            target/release/bundle/appimage/*.AppImage.sig
           if-no-files-found: error
 
   release:
@@ -189,16 +159,38 @@ jobs:
         with:
           node-version: 22
 
-      - name: Prepare assets, checksums, and latest.json
+      - name: Prepare unsigned assets and checksums
         run: |
           mkdir -p release-assets sigs
           find dist -type f \( -name '*.msi' -o -name '*.deb' -o -name '*.AppImage' \) -exec mv {} release-assets/ \;
-          find dist -type f -name '*.sig' -exec mv {} sigs/ \;
-          ls -la release-assets sigs
+          ls -la release-assets
           test "$(ls -1 release-assets | wc -l)" -eq 3
           (cd release-assets && sha256sum * > SHA256SUMS.txt)
           cat release-assets/SHA256SUMS.txt
 
+      - name: Install pinned signer CLI (no lifecycle scripts, no secrets)
+        run: |
+          mkdir -p "$RUNNER_TEMP/signer"
+          npm --prefix "$RUNNER_TEMP/signer" install --ignore-scripts --no-save @tauri-apps/cli@2.12.4
+
+      - name: Sign updater artifacts (isolated signing step)
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "TAURI_SIGNING_PRIVATE_KEY secret is required for tagged releases" >&2
+            exit 1
+          fi
+          signer="$RUNNER_TEMP/signer/node_modules/.bin/tauri"
+          for f in release-assets/*.msi release-assets/*.AppImage; do
+            "$signer" signer sign "$f"
+            mv "${f}.sig" sigs/
+          done
+          ls -la sigs
+
+      - name: Generate latest.json
+        run: |
           node -e '
             const fs = require("node:fs");
             const path = require("node:path");
